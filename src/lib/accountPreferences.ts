@@ -24,6 +24,7 @@ import {
 import type { AppWorkspace } from "@/lib/appWorkspace";
 import { milestoneWindow, type MilestoneWindow } from "@/lib/life";
 import { normalizeTradeScope, type TradeScope } from "@/lib/tradeScope";
+import { normalizePositionFilterPrefs, type PositionFilterPrefs } from "@/lib/positionFilters";
 
 export const THEME_CHANGED_EVENT = "trader-otto:theme-changed";
 
@@ -33,6 +34,7 @@ export type AccountTheme = "warm-paper" | "dark";
 export type WorkspacePreferences = {
   theme: AccountTheme;
   tradeScope: TradeScope;
+  positionFilters: PositionFilterPrefs;
   enabledSections: AppWorkspace[];
   defaultSection: AppWorkspace;
   booksOpenLibraryEnabled: boolean;
@@ -60,6 +62,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
   return {
     theme: readAccountTheme(),
     tradeScope: screen.tradeScope,
+    positionFilters: screen.positionFilters,
     enabledSections: screen.enabledSections,
     defaultSection: screen.defaultSection,
     booksOpenLibraryEnabled: screen.booksOpenLibraryEnabled,
@@ -74,6 +77,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
 export function applyWorkspacePreferences(prefs: WorkspacePreferences) {
   updateScreenOptions({
     tradeScope: prefs.tradeScope,
+    positionFilters: prefs.positionFilters,
     enabledSections: prefs.enabledSections,
     defaultSection: prefs.defaultSection,
     booksOpenLibraryEnabled: prefs.booksOpenLibraryEnabled,
@@ -96,6 +100,10 @@ export function parseWorkspacePreferences(value: unknown): WorkspacePreferences 
   return {
     theme: raw.theme === "dark" ? "dark" : "warm-paper",
     tradeScope: normalizeTradeScope(raw.tradeScope),
+    // Accounts saved before this existed keep whatever this device already has.
+    positionFilters: Object.prototype.hasOwnProperty.call(raw, "positionFilters")
+      ? normalizePositionFilterPrefs(raw.positionFilters)
+      : readScreenOptions().positionFilters,
     enabledSections,
     defaultSection: normalizeDefaultSection(raw.defaultSection, enabledSections),
     booksOpenLibraryEnabled: raw.booksOpenLibraryEnabled !== false,

@@ -21,6 +21,13 @@ import {
   type PositionFocusFilter,
 } from "@/lib/positionFocus";
 import { assignmentDetail } from "@/lib/roi";
+import { analyzeTradeRisk } from "@/lib/riskAnalyzer";
+import { crossesEarnings } from "@/lib/earningsCache";
+import {
+  POSITION_FILTERS,
+  positionFilterHint,
+  positionFilterLabel,
+} from "@/lib/positionFilters";
 import { tradesInScope } from "@/lib/tradeScope";
 import { useNotifications } from "@/hooks/useNotifications";
 import { usePositionEarnings } from "@/hooks/usePositionEarnings";
@@ -29,14 +36,6 @@ import { usePositionEarnings } from "@/hooks/usePositionEarnings";
 const LIST_TAB_CHARS = 10;
 const PINNED_LISTS = 2;
 const TRACKED_VIEW = "tracked";
-const FOCUS_OPTIONS: { value: PositionFocusFilter; label: string }[] = [
-  { value: "focus", label: "Focus" },
-  { value: "near", label: "Near" },
-  { value: "time", label: "Time" },
-  { value: "losing", label: "Losing" },
-  { value: "all", label: "All" },
-];
-
 function tabLabel(name: string) {
   const trimmed = name.trim();
   if (trimmed.length <= LIST_TAB_CHARS) return trimmed;
@@ -95,6 +94,7 @@ export function PositionsView() {
   const [focusFilter, setFocusFilter] = useScreenOption("positionsFocus");
   const [selectedView, setSelectedView] = useScreenOption("positionsView");
   const [tradeScope] = useScreenOption("tradeScope");
+  const [filterPrefs] = useScreenOption("positionFilters");
   const scopedTrades = useMemo(
     () => tradesInScope(trades, tradeScope),
     [tradeScope, trades]
@@ -130,11 +130,17 @@ export function PositionsView() {
     setSelectedTradeId(null);
   }
 
-  const openWithFocus = useMemo(
-    () =>
-      scopedTrades
-        .filter((trade) => trade.status === "open")
-        .map((trade) => ({
+  const openWithFocus = useMemo(() => {
+    const open = scopedTrades.filter((trade) => trade.status === "open");
+    const perTicker = new Map<string, number>();
+    for (const trade of open) {
+      perTicker.set(trade.ticker, (perTicker.get(trade.ticker) ?? 0) + 1);
+    }
+    return open
+      .map((trade) => {
+        const earningsDate =
+          earningsByTicker[trade.ticker.toUpperCase()]?.earningsDate ?? null;
+        return {
           trade,
           focus: positionFocus(
             trade,
@@ -142,20 +148,57 @@ export function PositionsView() {
             optionMarks[trade.id],
             preferences.positionRiskThresholds
           ),
-        }))
-        .sort(
-          (a, b) =>
-            a.trade.expiry.localeCompare(b.trade.expiry) ||
-            a.trade.ticker.localeCompare(b.trade.ticker)
-        ),
-    [scopedTrades, live, optionMarks, preferences.positionRiskThresholds]
+          riskScore: analyzeTradeRisk(trade, {
+            spot: live[trade.ticker]?.price,
+            earningsDate,
+            sameTickerOpenTrades: perTicker.get(trade.ticker) ?? 1,
+          }).score,
+          earnings: crossesEarnings(trade.expiry, earningsDate),
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.trade.expiry.localeCompare(b.trade.expiry) ||
+          a.trade.ticker.localeCompare(b.trade.ticker)
+      );
+  }, [
+    scopedTrades,
+    live,
+    optionMarks,
+    earningsByTicker,
+    preferences.positionRiskThresholds,
+  ]);
+
+  // Only the filters turned on in settings are shown. If the saved choice was
+  // turned off, fall back to the first one still on.
+  const filterOptions = useMemo(
+    () => POSITION_FILTERS.filter((filter) => filterPrefs.enabled.includes(filter.id)),
+    [filterPrefs.enabled]
+  );
+  const activeFilter = filterOptions.some((filter) => filter.id === focusFilter)
+    ? focusFilter
+    : (filterOptions[0]?.id ?? "all");
+
+  const matchesFilter = useMemo(
+    () =>
+      (
+        item: (typeof openWithFocus)[number],
+        filter: PositionFocusFilter
+      ) =>
+        matchesPositionFocus(item.focus, filter, {
+          riskScore: item.riskScore,
+          crossesEarnings: item.earnings,
+          riskMin: filterPrefs.riskMin,
+          expiringDays: filterPrefs.expiringDays,
+        }),
+    [filterPrefs.riskMin, filterPrefs.expiringDays]
   );
   const visible = useMemo(
     () =>
       openWithFocus
-        .filter(({ focus }) => matchesPositionFocus(focus, focusFilter))
+        .filter((item) => matchesFilter(item, activeFilter))
         .map(({ trade }) => trade),
-    [focusFilter, openWithFocus]
+    [activeFilter, matchesFilter, openWithFocus]
   );
   const trackedTrades = useMemo(
     () =>
@@ -167,14 +210,12 @@ export function PositionsView() {
   const focusCounts = useMemo(
     () =>
       Object.fromEntries(
-        FOCUS_OPTIONS.map((option) => [
-          option.value,
-          openWithFocus.filter(({ focus }) =>
-            matchesPositionFocus(focus, option.value)
-          ).length,
+        filterOptions.map((option) => [
+          option.id,
+          openWithFocus.filter((item) => matchesFilter(item, option.id)).length,
         ])
-      ) as Record<PositionFocusFilter, number>,
-    [openWithFocus]
+      ) as Partial<Record<PositionFocusFilter, number>>,
+    [filterOptions, matchesFilter, openWithFocus]
   );
 
   async function onConfirmClose(id: string, payload: ClosePayload) {
@@ -230,22 +271,23 @@ export function PositionsView() {
               <TradeScopeToggle className="shrink-0" compact />
               {!trackedView && (
               <div className="inline-flex shrink-0 rounded-full border border-otto-divider p-0.5">
-              {FOCUS_OPTIONS.map((option) => (
+              {filterOptions.map((option) => (
                 <button
-                  key={option.value}
+                  key={option.id}
                   type="button"
                   onClick={() => {
-                    setFocusFilter(option.value);
+                    setFocusFilter(option.id);
                     setExpanded(null);
                     setClosingId(null);
                   }}
-                  className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${
-                    focusFilter === option.value
+                  className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold ${
+                    activeFilter === option.id
                       ? "bg-otto-text text-otto-bg"
                       : "text-otto-text-dim"
                   }`}
                 >
-                  {option.label} {focusCounts[option.value]}
+                  {positionFilterLabel(option.id, filterPrefs)}{" "}
+                  {focusCounts[option.id] ?? 0}
                 </button>
               ))}
               </div>
@@ -255,15 +297,11 @@ export function PositionsView() {
           <div className="mb-2 px-1 text-[11px] text-otto-text-faint">
             {trackedView
               ? "Open trades you starred. Tap the star on any open position to add or remove it."
-              : focusFilter === "focus"
-              ? `Within ${preferences.positionRiskThresholds.watchStrikeDistancePct}% of a short strike, ${preferences.positionRiskThresholds.watchTimeUsedPct}% of duration used, or currently losing.`
-              : focusFilter === "near"
-                ? `Stock is within ${preferences.positionRiskThresholds.watchStrikeDistancePct}% of the nearest short strike.`
-                : focusFilter === "time"
-                  ? `${preferences.positionRiskThresholds.watchTimeUsedPct}% or more of the open-to-expiry duration has been used.`
-                  : focusFilter === "losing"
-                    ? "Live option mark shows an unrealized loss."
-                    : "Every open position."}
+              : positionFilterHint(
+                  activeFilter,
+                  filterPrefs,
+                  preferences.positionRiskThresholds
+                )}
           </div>
 
           {!loading && openWithFocus.length === 0 && (
@@ -279,8 +317,7 @@ export function PositionsView() {
           )}
           {!loading && !trackedView && openWithFocus.length > 0 && visible.length === 0 && (
             <div className="px-1 py-8 text-center text-sm text-otto-text-faint">
-              No positions match this attention filter. Choose All to see every
-              open position.
+              No positions match this filter. Try another one above.
             </div>
           )}
 

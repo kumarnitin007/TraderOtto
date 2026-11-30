@@ -1,6 +1,7 @@
 "use client";
 
-import { Bell, Clock3, EyeOff, ShieldAlert } from "lucide-react";
+import { Bell, Clock3, EyeOff, ListFilter, ShieldAlert } from "lucide-react";
+import { useScreenOption } from "@/hooks/useScreenOption";
 import { OttoPreferencesEntry } from "@/components/settings/OttoPreferences";
 import { DataTransferRow } from "@/components/settings/DataTransferPrimitives";
 import {
@@ -16,6 +17,7 @@ export function TraderSettingsScreen({
   onOpen: (section: TraderSettingsSection) => void;
 }) {
   const { preferences } = useNotifications();
+  const [filterPrefs] = useScreenOption("positionFilters");
   const enabledAlerts = Object.values(preferences.events).filter((event) => event.enabled).length;
   const mutedCount = preferences.mutedTickers.length + preferences.mutedGroupIds.length;
 
@@ -52,6 +54,13 @@ export function TraderSettingsScreen({
           label="Position risk rules"
           detail={`${preferences.positionRiskThresholds.criticalStrikeDistancePct}% critical`}
           onClick={() => onOpen("risk")}
+        />
+        <div className="mx-3.5 border-t border-otto-divider" />
+        <SettingsRow
+          icon={ListFilter}
+          label="Positions filters"
+          detail={`${filterPrefs.enabled.length} on`}
+          onClick={() => onOpen("filters")}
         />
         <div className="mx-3.5 border-t border-otto-divider" />
         <SettingsRow

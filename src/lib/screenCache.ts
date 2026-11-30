@@ -8,6 +8,12 @@ import {
 import { milestoneWindow, type MilestoneWindow } from "@/lib/life";
 import type { PnlRange } from "@/lib/pnl";
 import type { PositionFocusFilter } from "@/lib/positionFocus";
+import {
+  DEFAULT_POSITION_FILTER_PREFS,
+  normalizePositionFilterPrefs,
+  POSITION_FILTERS,
+  type PositionFilterPrefs,
+} from "@/lib/positionFilters";
 import { normalizeTradeScope, type TradeScope } from "@/lib/tradeScope";
 
 export const SCREEN_CACHE_KEY = "trader-otto:screen-options";
@@ -18,6 +24,7 @@ export type ScreenOptions = {
   positionsView: string;
   positionsFilter: "open" | "closed" | "all";
   positionsFocus: PositionFocusFilter;
+  positionFilters: PositionFilterPrefs;
   logMode: "new" | "edit" | "groups";
   logEditFilter: "open" | "closed";
   performancePeriod: "weekly" | "monthly";
@@ -46,6 +53,7 @@ export const SCREEN_OPTION_DEFAULTS: ScreenOptions = {
   positionsView: "positions",
   positionsFilter: "open",
   positionsFocus: "focus",
+  positionFilters: DEFAULT_POSITION_FILTER_PREFS,
   logMode: "new",
   logEditFilter: "open",
   performancePeriod: "monthly",
@@ -75,13 +83,7 @@ function isFilter(value: unknown): value is ScreenOptions["positionsFilter"] {
 }
 
 function isFocus(value: unknown): value is PositionFocusFilter {
-  return (
-    value === "focus" ||
-    value === "near" ||
-    value === "time" ||
-    value === "losing" ||
-    value === "all"
-  );
+  return POSITION_FILTERS.some((filter) => filter.id === value);
 }
 
 function isLogMode(value: unknown): value is ScreenOptions["logMode"] {
@@ -142,6 +144,7 @@ export function readScreenOptions(): ScreenOptions {
       positionsFocus: isFocus(parsed.positionsFocus)
         ? parsed.positionsFocus
         : SCREEN_OPTION_DEFAULTS.positionsFocus,
+      positionFilters: normalizePositionFilterPrefs(parsed.positionFilters),
       logMode: isLogMode(parsed.logMode) ? parsed.logMode : SCREEN_OPTION_DEFAULTS.logMode,
       logEditFilter: parsed.logEditFilter === "closed" ? "closed" : "open",
       performancePeriod: parsed.performancePeriod === "weekly" ? "weekly" : "monthly",

@@ -23,7 +23,13 @@ const CHANNELS: { id: ChannelKey; label: string }[] = [
   { id: "telegram", label: "Telegram" },
 ];
 
-export type TraderSettingsSection = "alerts" | "muted" | "risk" | "timing" | "data";
+export type TraderSettingsSection =
+  | "alerts"
+  | "muted"
+  | "risk"
+  | "filters"
+  | "timing"
+  | "data";
 
 export function NotificationSettings({
   section,
