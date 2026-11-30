@@ -92,6 +92,7 @@ export function PositionsView() {
   const [closingId, setClosingId] = useState<string | null>(null);
   const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
   const [focusFilter, setFocusFilter] = useScreenOption("positionsFocus");
+  const [trackedFilter, setTrackedFilter] = useScreenOption("trackedFocus");
   const [selectedView, setSelectedView] = useScreenOption("positionsView");
   const [tradeScope] = useScreenOption("tradeScope");
   const [filterPrefs] = useScreenOption("positionFilters");
@@ -175,8 +176,11 @@ export function PositionsView() {
     () => POSITION_FILTERS.filter((filter) => filterPrefs.enabled.includes(filter.id)),
     [filterPrefs.enabled]
   );
-  const activeFilter = filterOptions.some((filter) => filter.id === focusFilter)
-    ? focusFilter
+  // Open and Tracked each remember their own selected filter.
+  const trackedView = selectedView === TRACKED_VIEW;
+  const selectedFilter = trackedView ? trackedFilter : focusFilter;
+  const activeFilter = filterOptions.some((filter) => filter.id === selectedFilter)
+    ? selectedFilter
     : (filterOptions[0]?.id ?? "all");
 
   const matchesFilter = useMemo(
@@ -193,29 +197,30 @@ export function PositionsView() {
         }),
     [filterPrefs.riskMin, filterPrefs.expiringDays]
   );
-  const visible = useMemo(
+  // The filters run over every open trade on Open, and over starred trades on Tracked.
+  const pool = useMemo(
     () =>
-      openWithFocus
+      trackedView
+        ? openWithFocus.filter(({ trade }) => trade.tracked)
+        : openWithFocus,
+    [openWithFocus, trackedView]
+  );
+  const listed = useMemo(
+    () =>
+      pool
         .filter((item) => matchesFilter(item, activeFilter))
         .map(({ trade }) => trade),
-    [activeFilter, matchesFilter, openWithFocus]
+    [activeFilter, matchesFilter, pool]
   );
-  const trackedTrades = useMemo(
-    () =>
-      openWithFocus.filter(({ trade }) => trade.tracked).map(({ trade }) => trade),
-    [openWithFocus]
-  );
-  const trackedView = selectedView === TRACKED_VIEW;
-  const listed = trackedView ? trackedTrades : visible;
   const focusCounts = useMemo(
     () =>
       Object.fromEntries(
         filterOptions.map((option) => [
           option.id,
-          openWithFocus.filter((item) => matchesFilter(item, option.id)).length,
+          pool.filter((item) => matchesFilter(item, option.id)).length,
         ])
       ) as Partial<Record<PositionFocusFilter, number>>,
-    [filterOptions, matchesFilter, openWithFocus]
+    [filterOptions, matchesFilter, pool]
   );
 
   async function onConfirmClose(id: string, payload: ClosePayload) {
@@ -269,14 +274,14 @@ export function PositionsView() {
           <div className="mb-2 overflow-x-auto pb-1">
             <div className="flex min-w-max items-center gap-2">
               <TradeScopeToggle className="shrink-0" compact />
-              {!trackedView && (
               <div className="inline-flex shrink-0 rounded-full border border-otto-divider p-0.5">
               {filterOptions.map((option) => (
                 <button
                   key={option.id}
                   type="button"
                   onClick={() => {
-                    setFocusFilter(option.id);
+                    if (trackedView) setTrackedFilter(option.id);
+                    else setFocusFilter(option.id);
                     setExpanded(null);
                     setClosingId(null);
                   }}
@@ -291,17 +296,15 @@ export function PositionsView() {
                 </button>
               ))}
               </div>
-              )}
             </div>
           </div>
           <div className="mb-2 px-1 text-[11px] text-otto-text-faint">
-            {trackedView
-              ? "Open trades you starred. Tap the star on any open position to add or remove it."
-              : positionFilterHint(
-                  activeFilter,
-                  filterPrefs,
-                  preferences.positionRiskThresholds
-                )}
+            {trackedView && "Trades you starred. "}
+            {positionFilterHint(
+              activeFilter,
+              filterPrefs,
+              preferences.positionRiskThresholds
+            )}
           </div>
 
           {!loading && openWithFocus.length === 0 && (
@@ -309,15 +312,16 @@ export function PositionsView() {
               No open trades. Closed trades stay on Performance.
             </div>
           )}
-          {!loading && trackedView && openWithFocus.length > 0 && listed.length === 0 && (
+          {!loading && trackedView && openWithFocus.length > 0 && pool.length === 0 && (
             <div className="px-1 py-8 text-center text-sm text-otto-text-faint">
               Nothing tracked here yet. Tap the star on an open position to
               follow it closely.
             </div>
           )}
-          {!loading && !trackedView && openWithFocus.length > 0 && visible.length === 0 && (
+          {!loading && pool.length > 0 && listed.length === 0 && (
             <div className="px-1 py-8 text-center text-sm text-otto-text-faint">
-              No positions match this filter. Try another one above.
+              {trackedView ? "No tracked trades match" : "No positions match"} this
+              filter. Try another one above.
             </div>
           )}
 

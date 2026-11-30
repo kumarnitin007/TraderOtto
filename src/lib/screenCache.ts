@@ -24,6 +24,8 @@ export type ScreenOptions = {
   positionsView: string;
   positionsFilter: "open" | "closed" | "all";
   positionsFocus: PositionFocusFilter;
+  /** The selected filter on the Tracked tab; Open keeps its own. */
+  trackedFocus: PositionFocusFilter;
   positionFilters: PositionFilterPrefs;
   logMode: "new" | "edit" | "groups";
   logEditFilter: "open" | "closed";
@@ -53,6 +55,7 @@ export const SCREEN_OPTION_DEFAULTS: ScreenOptions = {
   positionsView: "positions",
   positionsFilter: "open",
   positionsFocus: "focus",
+  trackedFocus: "all",
   positionFilters: DEFAULT_POSITION_FILTER_PREFS,
   logMode: "new",
   logEditFilter: "open",
@@ -144,6 +147,9 @@ export function readScreenOptions(): ScreenOptions {
       positionsFocus: isFocus(parsed.positionsFocus)
         ? parsed.positionsFocus
         : SCREEN_OPTION_DEFAULTS.positionsFocus,
+      trackedFocus: isFocus(parsed.trackedFocus)
+        ? parsed.trackedFocus
+        : SCREEN_OPTION_DEFAULTS.trackedFocus,
       positionFilters: normalizePositionFilterPrefs(parsed.positionFilters),
       logMode: isLogMode(parsed.logMode) ? parsed.logMode : SCREEN_OPTION_DEFAULTS.logMode,
       logEditFilter: parsed.logEditFilter === "closed" ? "closed" : "open",

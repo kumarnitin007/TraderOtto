@@ -83,7 +83,7 @@ export function PositionFilterSettings() {
   return (
     <div className="space-y-4">
       <p className="px-1 text-[12px] leading-relaxed text-otto-text-dim">
-        Choose which filters appear above the open positions list. They show in
+        Choose which filters appear on the Open and Tracked lists. They show in
         the order below. At least one stays on.
       </p>
       <SettingsGroup title={`Positions filters · ${enabledCount} on`}>
