@@ -23,7 +23,7 @@ import {
 } from "@/lib/sectionPreferences";
 import type { AppWorkspace } from "@/lib/appWorkspace";
 import { milestoneWindow, type MilestoneWindow } from "@/lib/life";
-import type { TradeScope } from "@/lib/tradeScope";
+import { normalizeTradeScope, type TradeScope } from "@/lib/tradeScope";
 
 export const THEME_CHANGED_EVENT = "trader-otto:theme-changed";
 
@@ -95,7 +95,7 @@ export function parseWorkspacePreferences(value: unknown): WorkspacePreferences 
   if (!books || !journal || !banks) return null;
   return {
     theme: raw.theme === "dark" ? "dark" : "warm-paper",
-    tradeScope: raw.tradeScope === "credit_spreads" ? "credit_spreads" : "all",
+    tradeScope: normalizeTradeScope(raw.tradeScope),
     enabledSections,
     defaultSection: normalizeDefaultSection(raw.defaultSection, enabledSections),
     booksOpenLibraryEnabled: raw.booksOpenLibraryEnabled !== false,

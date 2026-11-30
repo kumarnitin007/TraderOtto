@@ -177,7 +177,7 @@ export function PerformanceDashboard() {
                 label="All"
               />
             </div>
-            <TradeScopeToggle compact spreadsFirst />
+            <TradeScopeToggle compact />
           </div>
 
           <DuplicateTradeReview />

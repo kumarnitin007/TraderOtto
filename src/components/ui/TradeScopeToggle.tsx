@@ -1,35 +1,29 @@
 "use client";
 
 import { useScreenOption } from "@/hooks/useScreenOption";
+import type { TradeScope } from "@/lib/tradeScope";
+
+const OPTIONS: { value: TradeScope; label: string }[] = [
+  { value: "spreads", label: "Spreads" },
+  { value: "options", label: "Options" },
+  { value: "stocks", label: "Stocks" },
+  { value: "all", label: "All" },
+];
 
 export function TradeScopeToggle({
   className = "",
-  compact = false,
-  spreadsFirst = false,
 }: {
   className?: string;
+  /** Kept for existing call sites; the labels are the same at every size. */
   compact?: boolean;
-  spreadsFirst?: boolean;
 }) {
   const [scope, setScope] = useScreenOption("tradeScope");
-  const options = spreadsFirst
-    ? [
-        { value: "credit_spreads" as const, label: "Spreads" },
-        { value: "all" as const, label: compact ? "All" : "All trades" },
-      ]
-    : [
-        { value: "all" as const, label: compact ? "All" : "All trades" },
-        {
-          value: "credit_spreads" as const,
-          label: compact ? "Spreads" : "Spreads only",
-        },
-      ];
   return (
     <div
       className={`inline-flex rounded-full border border-otto-divider p-0.5 ${className}`}
-      aria-label="Trade strategy scope"
+      aria-label="Trade type"
     >
-      {options.map((option) => (
+      {OPTIONS.map((option) => (
         <button
           key={option.value}
           type="button"

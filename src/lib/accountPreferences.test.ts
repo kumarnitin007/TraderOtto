@@ -14,7 +14,8 @@ describe("account preferences", () => {
       banks: { home: "INR", inrPerUsd: 83 },
     });
     expect(parsed?.theme).toBe("dark");
-    expect(parsed?.tradeScope).toBe("credit_spreads");
+    // The old "credit_spreads" value now reads as "spreads".
+    expect(parsed?.tradeScope).toBe("spreads");
     expect(parsed?.defaultSection).toBe("books");
     expect(parsed?.books.logFinishedBooks).toBe(false);
     expect(parsed?.journal.promptOfDay).toBe(true);

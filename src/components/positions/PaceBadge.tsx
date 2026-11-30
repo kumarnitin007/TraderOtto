@@ -12,6 +12,12 @@ const TIER_CLASS: Record<AlertTier, string> = {
   critical: "border border-otto-red bg-otto-red-soft text-otto-red",
 };
 
+/** Phone rows are tight, so the long tiers shrink; the full word is in the expanded row. */
+const MOBILE_LABEL: Partial<Record<AlertTier, string>> = {
+  critical: "C",
+  underwater: "UW",
+};
+
 export function PaceBadge({
   signal,
   alertHref,
@@ -19,15 +25,23 @@ export function PaceBadge({
   signal: PositionAlert;
   alertHref?: string;
 }) {
+  const short = MOBILE_LABEL[signal.tier];
   return (
     <span
       data-alert-href={alertHref}
-      title={`${signal.detail}${alertHref ? " · Open related alerts" : ""}`}
+      title={`${signal.label}: ${signal.detail}${alertHref ? " · Open related alerts" : ""}`}
       className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.01em] ${
         alertHref ? "cursor-pointer underline decoration-transparent hover:decoration-current" : ""
       } ${TIER_CLASS[signal.tier]}`}
     >
-      {signal.label}
+      {short ? (
+        <>
+          <span className="desk:hidden">{short}</span>
+          <span className="hidden desk:inline">{signal.label}</span>
+        </>
+      ) : (
+        signal.label
+      )}
     </span>
   );
 }

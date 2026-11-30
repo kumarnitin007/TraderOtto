@@ -35,6 +35,7 @@ type TradesContextValue = {
   importTrades: (trades: TradeImport[]) => Promise<TradeImportResult[]>;
   updateTrade: (id: string, trade: TradeUpdate) => Promise<Trade>;
   closeTrade: (id: string, payload: ClosePayload) => Promise<Trade>;
+  setTradeTracked: (id: string, tracked: boolean) => Promise<void>;
   deleteTrade: (id: string) => Promise<void>;
   deleteAllTrades: () => Promise<void>;
   rollbackImport: (change: {
@@ -120,6 +121,21 @@ export function TradesProvider({ children }: { children: ReactNode }) {
     return updated;
   }, [repository]);
 
+  const setTradeTracked = useCallback(async (id: string, tracked: boolean) => {
+    if (!repository) throw new Error("Sign in to update trades.");
+    // Flip the star right away; put it back if the save fails.
+    setTrades((prev) => prev.map((t) => (t.id === id ? { ...t, tracked } : t)));
+    try {
+      const updated = await repository.setTracked(id, tracked);
+      setTrades((prev) => prev.map((t) => (t.id === id ? updated : t)));
+    } catch (cause) {
+      setTrades((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, tracked: !tracked } : t))
+      );
+      throw cause;
+    }
+  }, [repository]);
+
   const updateTrade = useCallback(async (id: string, trade: TradeUpdate) => {
     if (!repository) throw new Error("Sign in to update trades.");
     const updated = await repository.update(id, trade);
@@ -160,6 +176,7 @@ export function TradesProvider({ children }: { children: ReactNode }) {
       importTrades,
       updateTrade,
       closeTrade,
+      setTradeTracked,
       deleteTrade,
       deleteAllTrades,
       rollbackImport,
@@ -174,6 +191,7 @@ export function TradesProvider({ children }: { children: ReactNode }) {
       importTrades,
       updateTrade,
       closeTrade,
+      setTradeTracked,
       deleteTrade,
       deleteAllTrades,
       rollbackImport,

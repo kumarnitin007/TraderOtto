@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronDown, ShieldCheck, Star, Trash2 } from "lucide-react";
 import type { ClosePayload, CloseReason, Trade } from "@/types/trade";
 import type { LiveQuote } from "@/hooks/useLiveQuotes";
 import type { OptionMark } from "@/hooks/useOptionMarks";
@@ -40,6 +40,7 @@ export function TradeRow({
   onConfirmClose,
   onDelete,
   onTickerClick,
+  onToggleTracked,
   live,
   optionMark,
   riskThresholds,
@@ -56,6 +57,8 @@ export function TradeRow({
   onConfirmClose: (payload: ClosePayload) => Promise<void>;
   onDelete: () => void;
   onTickerClick: () => void;
+  /** Stars or unstars this trade so it shows on the Tracked tab. */
+  onToggleTracked?: () => void;
   live?: LiveQuote;
   optionMark?: OptionMark;
   riskThresholds: PositionRiskThresholds;
@@ -129,6 +132,10 @@ export function TradeRow({
         onClick={(event) => {
           if ((event.target as HTMLElement).closest("[data-ticker-link]")) {
             onTickerClick();
+            return;
+          }
+          if ((event.target as HTMLElement).closest("[data-track-toggle]")) {
+            onToggleTracked?.();
             return;
           }
           const alertLink = (event.target as HTMLElement).closest(
@@ -272,6 +279,21 @@ export function TradeRow({
             </>
           )}
         </div>
+        {t.status === "open" && onToggleTracked && (
+          <span
+            data-track-toggle
+            role="img"
+            aria-label={t.tracked ? "Tracked" : "Not tracked"}
+            title={t.tracked ? "Tracked closely. Tap to untrack." : "Tap to track closely."}
+            className="-mx-1 shrink-0 p-1"
+          >
+            <Star
+              size={15}
+              className={t.tracked ? "text-otto-amber" : "text-otto-text-faint"}
+              fill={t.tracked ? "currentColor" : "none"}
+            />
+          </span>
+        )}
         <ChevronDown
           size={15}
           className={`shrink-0 text-otto-text-faint transition-transform duration-150 ${open ? "rotate-180" : ""}`}
@@ -281,6 +303,22 @@ export function TradeRow({
       {open && (
         <div className="px-1 pb-[18px] pl-3 pt-0.5 desk:pl-[50px]">
           <div className="grid grid-cols-2 gap-x-3 gap-y-3.5 pt-2.5 desk:grid-cols-4 desk:gap-3.5">
+            {pace && (
+              <div className="col-span-2 desk:col-span-4">
+                <div className="mb-[3px] text-[10.5px] text-otto-text-faint">
+                  Status
+                </div>
+                <div
+                  className="text-[13px] font-semibold"
+                  style={{ color: paceAccent(pace.tier) }}
+                >
+                  {pace.label}
+                  <span className="ml-2 font-normal text-otto-text-dim">
+                    {pace.detail}
+                  </span>
+                </div>
+              </div>
+            )}
             <GreekReadout
               label={debit ? "Premium paid" : "Premium collected"}
               value={`${openingPremium >= 0 ? "+" : ""}${fmtMoney(openingPremium)}`}
@@ -380,6 +418,21 @@ export function TradeRow({
                   >
                     Close position
                   </button>
+                  {onToggleTracked && (
+                    <button
+                      type="button"
+                      aria-pressed={t.tracked === true}
+                      onClick={onToggleTracked}
+                      className={`col-span-2 inline-flex items-center justify-center gap-1.5 rounded-full border py-[11px] text-[13.5px] font-semibold desk:col-span-1 desk:flex-1 ${
+                        t.tracked
+                          ? "border-otto-amber bg-otto-amber-soft text-otto-amber"
+                          : "border-otto-divider bg-transparent text-otto-text"
+                      }`}
+                    >
+                      <Star size={15} fill={t.tracked ? "currentColor" : "none"} />
+                      {t.tracked ? "Tracked" : "Track closely"}
+                    </button>
+                  )}
                 </>
               )}
               <button
@@ -522,6 +575,12 @@ export function TradeRow({
       )}
     </div>
   );
+}
+
+function paceAccent(tier: string) {
+  if (tier === "critical" || tier === "underwater") return "rgb(var(--otto-red))";
+  if (tier === "watch" || tier === "exceptional") return "rgb(var(--otto-amber))";
+  return "rgb(var(--otto-green))";
 }
 
 function fmtGreek(live?: number, logged?: number) {

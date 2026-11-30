@@ -80,6 +80,8 @@ export type Trade = {
   closeReason?: CloseReason;
   rolledFromTradeId?: string | null;
   rolledToTradeId?: string | null;
+  /** Starred by the user to follow closely; shown on the Tracked tab. */
+  tracked?: boolean;
   /** Origin metadata used to make bulk imports idempotent. */
   importSource?: string | null;
   importFingerprint?: string | null;

@@ -52,6 +52,7 @@ function detailsFromTrade(trade: NewTrade, existing?: Record<string, unknown>) {
     importSource: trade.importSource ?? existing?.importSource ?? null,
     importFingerprint:
       trade.importFingerprint ?? existing?.importFingerprint ?? null,
+    tracked: trade.tracked ?? existing?.tracked === true,
     notes: trade.notes,
   };
 }
@@ -116,6 +117,7 @@ function mapRow(row: TradeRow): Trade {
       typeof detail.importFingerprint === "string"
         ? detail.importFingerprint
         : null,
+    tracked: detail.tracked === true,
     notes: typeof detail.notes === "string" ? detail.notes : "",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -542,6 +544,31 @@ export function createSupabaseTradeRepository(
       const { data, error } = await supabase
         .from("tr_trades")
         .update(patch)
+        .eq("id", id)
+        .eq("user_id", userId)
+        .select()
+        .single();
+      return requireRow(data, error);
+    },
+
+    async setTracked(id: string, tracked: boolean): Promise<Trade> {
+      const { data: current, error: readError } = await supabase
+        .from("tr_trades")
+        .select("details")
+        .eq("id", id)
+        .eq("user_id", userId)
+        .single();
+      if (readError || !current) {
+        throw new Error(readError?.message ?? "Trade not found.");
+      }
+      const { data, error } = await supabase
+        .from("tr_trades")
+        .update({
+          details: {
+            ...((current.details as Record<string, unknown> | null) ?? {}),
+            tracked,
+          },
+        })
         .eq("id", id)
         .eq("user_id", userId)
         .select()

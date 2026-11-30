@@ -13,6 +13,14 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useScreenOption } from "@/hooks/useScreenOption";
 import { APP_WORKSPACE_META } from "@/lib/appWorkspace";
+import type { TradeScope } from "@/lib/tradeScope";
+
+const TRADE_SCOPE_CHOICES: { value: TradeScope; label: string }[] = [
+  { value: "spreads", label: "Spreads" },
+  { value: "options", label: "Options" },
+  { value: "stocks", label: "Stocks" },
+  { value: "all", label: "All trades" },
+];
 
 const THEMES: { id: Theme; label: string }[] = [
   { id: "warm-paper", label: "Warm Paper" },
@@ -93,28 +101,21 @@ function OttoPreferencesBody() {
             This filter changes Positions, Performance, and the sidebar summary on this device.
           </p>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              aria-pressed={tradeScope === "all"}
-              onClick={() => setTradeScope("all")}
-              className={`rounded-full px-3 py-2.5 text-[13px] font-bold ${
-                tradeScope === "all" ? "bg-otto-text text-otto-bg" : "bg-otto-bg text-otto-text-dim"
-              }`}
-            >
-              All trades
-            </button>
-            <button
-              type="button"
-              aria-pressed={tradeScope === "credit_spreads"}
-              onClick={() => setTradeScope("credit_spreads")}
-              className={`rounded-full px-3 py-2.5 text-[13px] font-bold ${
-                tradeScope === "credit_spreads"
-                  ? "bg-otto-text text-otto-bg"
-                  : "bg-otto-bg text-otto-text-dim"
-              }`}
-            >
-              Spreads only
-            </button>
+            {TRADE_SCOPE_CHOICES.map((choice) => (
+              <button
+                key={choice.value}
+                type="button"
+                aria-pressed={tradeScope === choice.value}
+                onClick={() => setTradeScope(choice.value)}
+                className={`rounded-full px-3 py-2.5 text-[13px] font-bold ${
+                  tradeScope === choice.value
+                    ? "bg-otto-text text-otto-bg"
+                    : "bg-otto-bg text-otto-text-dim"
+                }`}
+              >
+                {choice.label}
+              </button>
+            ))}
           </div>
         </div>
       </SettingsGroup>

@@ -8,7 +8,7 @@ import {
 import { milestoneWindow, type MilestoneWindow } from "@/lib/life";
 import type { PnlRange } from "@/lib/pnl";
 import type { PositionFocusFilter } from "@/lib/positionFocus";
-import type { TradeScope } from "@/lib/tradeScope";
+import { normalizeTradeScope, type TradeScope } from "@/lib/tradeScope";
 
 export const SCREEN_CACHE_KEY = "trader-otto:screen-options";
 export const SCREEN_OPTIONS_EVENT = "trader-otto:screen-options-changed";
@@ -161,8 +161,7 @@ export function readScreenOptions(): ScreenOptions {
       portfolioReportLayout: isReportLayout(parsed.portfolioReportLayout)
         ? parsed.portfolioReportLayout
         : SCREEN_OPTION_DEFAULTS.portfolioReportLayout,
-      tradeScope:
-        parsed.tradeScope === "credit_spreads" ? "credit_spreads" : "all",
+      tradeScope: normalizeTradeScope(parsed.tradeScope),
       appWorkspace: isAppWorkspace(parsed.appWorkspace)
         ? parsed.appWorkspace
         : parsed.appWorkspace === "tasks"

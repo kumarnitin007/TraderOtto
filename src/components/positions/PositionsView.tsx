@@ -25,9 +25,10 @@ import { tradesInScope } from "@/lib/tradeScope";
 import { useNotifications } from "@/hooks/useNotifications";
 import { usePositionEarnings } from "@/hooks/usePositionEarnings";
 
-/** 10 letters keeps Open + two or three list names readable on a phone row. */
+/** 10 letters keeps Open, Tracked, and two list names readable on a phone row. */
 const LIST_TAB_CHARS = 10;
-const PINNED_LISTS = 3;
+const PINNED_LISTS = 2;
+const TRACKED_VIEW = "tracked";
 const FOCUS_OPTIONS: { value: PositionFocusFilter; label: string }[] = [
   { value: "focus", label: "Focus" },
   { value: "near", label: "Near" },
@@ -83,7 +84,7 @@ function MoreLists({
 }
 
 export function PositionsView() {
-  const { trades, closeTrade, deleteTrade, loading } = useTrades();
+  const { trades, closeTrade, deleteTrade, setTradeTracked, loading } = useTrades();
   const { groups, loading: groupsLoading } = useWatchGroups();
   const { preferences } = useNotifications();
   const live = useLiveQuotes(trades);
@@ -104,7 +105,13 @@ export function PositionsView() {
   const extraGroups = groups.slice(PINNED_LISTS);
 
   useEffect(() => {
-    if (groupsLoading || selectedView === "positions") return;
+    if (
+      groupsLoading ||
+      selectedView === "positions" ||
+      selectedView === TRACKED_VIEW
+    ) {
+      return;
+    }
     if (!groups.some((group) => group.id === selectedView)) {
       setSelectedView("positions");
     }
@@ -150,6 +157,13 @@ export function PositionsView() {
         .map(({ trade }) => trade),
     [focusFilter, openWithFocus]
   );
+  const trackedTrades = useMemo(
+    () =>
+      openWithFocus.filter(({ trade }) => trade.tracked).map(({ trade }) => trade),
+    [openWithFocus]
+  );
+  const trackedView = selectedView === TRACKED_VIEW;
+  const listed = trackedView ? trackedTrades : visible;
   const focusCounts = useMemo(
     () =>
       Object.fromEntries(
@@ -193,6 +207,11 @@ export function PositionsView() {
           }
           options={[
             { value: "positions", label: "Open", title: "Open positions" },
+            {
+              value: TRACKED_VIEW,
+              label: "Tracked",
+              title: "Trades you starred to follow closely",
+            },
             ...pinnedGroups.map((group) => ({
               value: group.id,
               label: tabLabel(group.name),
@@ -208,7 +227,8 @@ export function PositionsView() {
         <>
           <div className="mb-2 overflow-x-auto pb-1">
             <div className="flex min-w-max items-center gap-2">
-              <TradeScopeToggle className="shrink-0" compact spreadsFirst />
+              <TradeScopeToggle className="shrink-0" compact />
+              {!trackedView && (
               <div className="inline-flex shrink-0 rounded-full border border-otto-divider p-0.5">
               {FOCUS_OPTIONS.map((option) => (
                 <button
@@ -229,10 +249,13 @@ export function PositionsView() {
                 </button>
               ))}
               </div>
+              )}
             </div>
           </div>
           <div className="mb-2 px-1 text-[11px] text-otto-text-faint">
-            {focusFilter === "focus"
+            {trackedView
+              ? "Open trades you starred. Tap the star on any open position to add or remove it."
+              : focusFilter === "focus"
               ? `Within ${preferences.positionRiskThresholds.watchStrikeDistancePct}% of a short strike, ${preferences.positionRiskThresholds.watchTimeUsedPct}% of duration used, or currently losing.`
               : focusFilter === "near"
                 ? `Stock is within ${preferences.positionRiskThresholds.watchStrikeDistancePct}% of the nearest short strike.`
@@ -248,7 +271,13 @@ export function PositionsView() {
               No open trades. Closed trades stay on Performance.
             </div>
           )}
-          {!loading && openWithFocus.length > 0 && visible.length === 0 && (
+          {!loading && trackedView && openWithFocus.length > 0 && listed.length === 0 && (
+            <div className="px-1 py-8 text-center text-sm text-otto-text-faint">
+              Nothing tracked here yet. Tap the star on an open position to
+              follow it closely.
+            </div>
+          )}
+          {!loading && !trackedView && openWithFocus.length > 0 && visible.length === 0 && (
             <div className="px-1 py-8 text-center text-sm text-otto-text-faint">
               No positions match this attention filter. Choose All to see every
               open position.
@@ -256,7 +285,7 @@ export function PositionsView() {
           )}
 
           <div>
-            {visible.map((t) => (
+            {listed.map((t) => (
               <TradeRow
                 key={t.id}
                 t={t}
@@ -268,6 +297,9 @@ export function PositionsView() {
                 onConfirmClose={(payload) => onConfirmClose(t.id, payload)}
                 onDelete={() => void onDelete(t.id)}
                 onTickerClick={() => setSelectedTradeId(t.id)}
+                onToggleTracked={() =>
+                  void setTradeTracked(t.id, !t.tracked).catch(() => undefined)
+                }
                 live={live[t.ticker]}
                 optionMark={optionMarks[t.id]}
                 riskThresholds={preferences.positionRiskThresholds}
@@ -279,8 +311,12 @@ export function PositionsView() {
               />
             ))}
           </div>
-          <AssignmentCashCard detail={assignment} className="mb-3 mt-5" />
-          <PositionsScreenshotImport quotes={live} marks={optionMarks} />
+          {!trackedView && (
+            <>
+              <AssignmentCashCard detail={assignment} className="mb-3 mt-5" />
+              <PositionsScreenshotImport quotes={live} marks={optionMarks} />
+            </>
+          )}
           {selectedTradeId &&
             trades.find((trade) => trade.id === selectedTradeId) && (
               <PositionTickerDrawer
