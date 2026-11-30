@@ -249,6 +249,24 @@ const byValue = new Map(
   kindGroups.flatMap((group) => group.kinds).map((kind) => [kind.value, kind])
 );
 
+/** Categories whose main fields are already a username and password. */
+const NATIVE_LOGIN_KINDS = new Set<VaultKind>([
+  "login",
+  "email",
+  "messenger",
+  "database",
+  "server",
+  "wifi",
+]);
+
+export const ONLINE_USERNAME_FIELD = "Online username";
+export const ONLINE_PASSWORD_FIELD = "Online password";
+
+/** True when the category needs a separate online account login section. */
+export function usesOnlineLogin(kind: VaultKind): boolean {
+  return !NATIVE_LOGIN_KINDS.has(kind);
+}
+
 export function kindMeta(kind: VaultKind): VaultKindMeta {
   return byValue.get(kind) ?? byValue.get("note")!;
 }

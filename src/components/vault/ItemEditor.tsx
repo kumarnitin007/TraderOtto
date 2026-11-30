@@ -18,7 +18,13 @@ import {
   parseGiftCardText,
   type GiftCardCategory,
 } from "@/lib/giftCardScan";
-import { kindGroups, kindMeta } from "@/lib/vaultItemTypes";
+import {
+  kindGroups,
+  kindMeta,
+  ONLINE_PASSWORD_FIELD,
+  ONLINE_USERNAME_FIELD,
+  usesOnlineLogin,
+} from "@/lib/vaultItemTypes";
 import {
   vaultBarcodeFormat,
   type VaultBarcodeFormat,
@@ -53,6 +59,13 @@ export function ItemEditor({
   const [barcodeFormat, setBarcodeFormat] = useState<VaultBarcodeFormat>(
     vaultBarcodeFormat(item?.barcodeFormat)
   );
+  const [onlineUsername, setOnlineUsername] = useState(
+    item?.customFields?.[ONLINE_USERNAME_FIELD] ?? ""
+  );
+  const [onlinePassword, setOnlinePassword] = useState(
+    item?.customFields?.[ONLINE_PASSWORD_FIELD] ?? ""
+  );
+  const [showOnline, setShowOnline] = useState(false);
   const [giftBalance, setGiftBalance] = useState(item?.customFields?.Balance ?? "");
   const [giftCategory, setGiftCategory] = useState<GiftCardCategory>(
     (GIFT_CARD_CATEGORIES.includes(item?.customFields?.["Gift card category"] as GiftCardCategory)
@@ -79,6 +92,12 @@ export function ItemEditor({
     } else {
       delete customFields.Balance;
       delete customFields["Gift card category"];
+    }
+    delete customFields[ONLINE_USERNAME_FIELD];
+    delete customFields[ONLINE_PASSWORD_FIELD];
+    if (usesOnlineLogin(kind)) {
+      if (onlineUsername.trim()) customFields[ONLINE_USERNAME_FIELD] = onlineUsername.trim();
+      if (onlinePassword.trim()) customFields[ONLINE_PASSWORD_FIELD] = onlinePassword.trim();
     }
     const savedCustomFields = Object.keys(customFields).length ? customFields : undefined;
     onSave({
@@ -350,26 +369,66 @@ export function ItemEditor({
               </label>
             )}
 
+            {usesOnlineLogin(kind) && (
+              <div className="rounded-xl bg-otto-surface p-3">
+                <span className="block text-[13px] font-semibold">Online account login</span>
+                <span className="mb-3 mt-0.5 block text-[11.5px] leading-relaxed text-otto-text-dim">
+                  Username and password for this {meta.title.toLowerCase()}&apos;s website or app.
+                </span>
+                <input
+                  value={onlineUsername}
+                  onChange={(event) => setOnlineUsername(event.target.value)}
+                  placeholder="Username or email"
+                  autoComplete="off"
+                  className="rounded-[10px] border border-otto-divider bg-otto-bg px-3 py-2.5 !text-[15px]"
+                />
+                <div className="mt-2 flex items-center rounded-[10px] border border-otto-divider bg-otto-bg pr-2">
+                  <input
+                    type={showOnline ? "text" : "password"}
+                    value={onlinePassword}
+                    onChange={(event) => setOnlinePassword(event.target.value)}
+                    placeholder="Password"
+                    autoComplete="new-password"
+                    className="!border-0 px-3 py-2.5 !text-[15px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOnline(!showOnline)}
+                    className="px-2"
+                    aria-label={showOnline ? "Hide password" : "Show password"}
+                  >
+                    {showOnline ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="rounded-xl bg-otto-surface p-3">
               <label className="flex items-start gap-3">
                 <input
                   type="checkbox"
                   checked={barcodeEnabled}
-                  disabled={!username.trim()}
                   onChange={(event) => setBarcodeEnabled(event.target.checked)}
                   className="mt-0.5 h-4 w-4"
                 />
                 <span>
-                  <span className="block text-[13px] font-semibold">Enable barcode</span>
+                  <span className="block text-[13px] font-semibold">
+                    Enable barcode for {meta.detailLabel.toLowerCase()}
+                  </span>
                   <span className="mt-0.5 block text-[11.5px] leading-relaxed text-otto-text-dim">
                     {kind === "wifi"
                       ? "Adds a code for the network name. The Wi-Fi QR still includes the password."
                       : kind === "gift_card"
                         ? "Shows the card number as a scannable code at checkout."
-                        : "Adds one code generated on this device from the username."}
+                        : `Shows the ${meta.detailLabel.toLowerCase()} as a scannable code, generated on this device.`}
                   </span>
                 </span>
               </label>
+              {barcodeEnabled && !username.trim() && (
+                <p className="mt-2 text-[11.5px] text-otto-text-dim">
+                  Enter the {meta.detailLabel.toLowerCase()} above to generate the barcode.
+                </p>
+              )}
               {barcodeEnabled && username.trim() && (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {barcodeChoices(username.trim()).map((choice) => (

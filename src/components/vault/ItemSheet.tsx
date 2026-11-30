@@ -18,7 +18,11 @@ import {
 import { useEffect, useState } from "react";
 import { SheetAction } from "@/components/ui/ActionSheet";
 import { BarcodePanel, WifiQrPanel } from "@/components/vault/BarcodePanel";
-import { kindMeta } from "@/lib/vaultItemTypes";
+import {
+  kindMeta,
+  ONLINE_PASSWORD_FIELD,
+  ONLINE_USERNAME_FIELD,
+} from "@/lib/vaultItemTypes";
 import {
   type VaultBarcodeFormat,
   type VaultHistoryEntry,
@@ -82,6 +86,9 @@ export function ItemSheet({
   const [show, setShow] = useState(false);
   const [showUsername, setShowUsername] = useState(false);
   const [history, setHistory] = useState<VaultHistoryEntry[]>([]);
+  const [showOnline, setShowOnline] = useState(false);
+  const onlineUsername = item.customFields?.[ONLINE_USERNAME_FIELD];
+  const onlinePassword = item.customFields?.[ONLINE_PASSWORD_FIELD];
   const meta = kindMeta(item.kind);
   const Icon = meta.icon;
   const itemTags = tags.filter((tag) => item.tags.includes(tag.id));
@@ -150,13 +157,14 @@ export function ItemSheet({
                 onClick={() => window.open(launchUrl, "_blank", "noopener,noreferrer")}
               />
             )}
-            {(item.username || item.password) && (
+            {(item.username || item.password || onlineUsername || onlinePassword) && (
               <SheetAction
                 icon={KeyRound}
                 label="Username & password"
                 onClick={() => {
                   setShow(false);
                   setShowUsername(false);
+                  setShowOnline(false);
                   setView("credentials");
                 }}
               />
@@ -221,6 +229,7 @@ export function ItemSheet({
                   </>
                 }
               />
+              {(meta.secretLabel || item.password) && (
               <Field
                 label={meta.secretLabel ?? "Password"}
                 value={show ? item.password || "—" : "••••••••••••••"}
@@ -241,6 +250,38 @@ export function ItemSheet({
                   </>
                 }
               />
+              )}
+              {onlineUsername && (
+                <Field
+                  label="Online username"
+                  value={onlineUsername}
+                  action={
+                    <button type="button" onClick={() => onCopy(onlineUsername, "Username copied")} aria-label="Copy online username">
+                      <Copy size={18} />
+                    </button>
+                  }
+                />
+              )}
+              {onlinePassword && (
+                <Field
+                  label="Online password"
+                  value={showOnline ? onlinePassword : "••••••••••••••"}
+                  action={
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowOnline(!showOnline)}
+                        aria-label={showOnline ? "Hide online password" : "Show online password"}
+                      >
+                        {showOnline ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                      <button type="button" onClick={() => onCopy(onlinePassword, "Password copied")} aria-label="Copy online password">
+                        <Copy size={18} />
+                      </button>
+                    </>
+                  }
+                />
+              )}
             </div>
             <FocusedFooter onBack={() => setView("actions")} />
           </>
@@ -314,9 +355,38 @@ export function ItemSheet({
             />
           )}
           {item.note && <Field label="Notes" value={item.note} multiline />}
-          {Object.entries(item.customFields ?? {}).map(([label, value]) => (
-            <Field key={label} label={label} value={value} multiline />
-          ))}
+          {onlineUsername && (
+            <Field
+              label="Online username"
+              value={onlineUsername}
+              action={
+                <button type="button" onClick={() => onCopy(onlineUsername, "Username copied")}>
+                  <Copy size={18} />
+                </button>
+              }
+            />
+          )}
+          {onlinePassword && (
+            <Field
+              label="Online password"
+              value={showOnline ? onlinePassword : "••••••••••••••"}
+              action={
+                <>
+                  <button type="button" onClick={() => setShowOnline(!showOnline)}>
+                    {showOnline ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                  <button type="button" onClick={() => onCopy(onlinePassword, "Password copied")}>
+                    <Copy size={18} />
+                  </button>
+                </>
+              }
+            />
+          )}
+          {Object.entries(item.customFields ?? {})
+            .filter(([label]) => label !== ONLINE_USERNAME_FIELD && label !== ONLINE_PASSWORD_FIELD)
+            .map(([label, value]) => (
+              <Field key={label} label={label} value={value} multiline />
+            ))}
           {itemTags.length > 0 && (
             <div className="border-t border-otto-divider px-4 py-3">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-otto-text-faint">
