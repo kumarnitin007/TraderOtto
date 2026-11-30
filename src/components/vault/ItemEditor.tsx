@@ -14,6 +14,11 @@ import {
 } from "lucide-react";
 import { barcodeChoices } from "@/components/vault/BarcodePanel";
 import {
+  BARCODE_FIELD_DETAIL,
+  barcodeFieldOptions,
+  resolveBarcodeField,
+} from "@/lib/vaultBarcodeField";
+import {
   GIFT_CARD_CATEGORIES,
   parseGiftCardText,
   type GiftCardCategory,
@@ -56,6 +61,9 @@ export function ItemEditor({
   const [tagQuery, setTagQuery] = useState("");
   const [show, setShow] = useState(false);
   const [barcodeEnabled, setBarcodeEnabled] = useState(item?.barcodeEnabled ?? false);
+  const [barcodeFieldId, setBarcodeFieldId] = useState(
+    item?.barcodeField ?? BARCODE_FIELD_DETAIL
+  );
   const [barcodeFormat, setBarcodeFormat] = useState<VaultBarcodeFormat>(
     vaultBarcodeFormat(item?.barcodeFormat)
   );
@@ -77,6 +85,28 @@ export function ItemEditor({
 
   const meta = kindMeta(kind);
   const KindIcon = meta.icon;
+  const barcodeSource = {
+    kind,
+    name,
+    username,
+    password,
+    website,
+    customFields: {
+      ...(item?.customFields ?? {}),
+      ...(usesOnlineLogin(kind)
+        ? {
+            [ONLINE_USERNAME_FIELD]: onlineUsername,
+            [ONLINE_PASSWORD_FIELD]: onlinePassword,
+          }
+        : {}),
+    },
+  };
+  const barcodeOptions = barcodeFieldOptions(barcodeSource);
+  const barcodeChoice = resolveBarcodeField(
+    barcodeSource,
+    kind === "wifi" ? BARCODE_FIELD_DETAIL : barcodeFieldId
+  );
+  const barcodeText = barcodeChoice.value;
   const chosen = tags.filter((tag) => selectedTags.includes(tag.id));
   const available = tags.filter((tag) =>
     tag.name.toLowerCase().includes(tagQuery.toLowerCase())
@@ -110,8 +140,10 @@ export function ItemEditor({
       website: website.trim() || undefined,
       note: note.trim() || undefined,
       customFields: savedCustomFields,
-      barcodeEnabled: barcodeEnabled && Boolean(username.trim()),
+      barcodeEnabled: barcodeEnabled && Boolean(barcodeText),
       barcodeFormat: barcodeEnabled ? barcodeFormat : undefined,
+      barcodeField:
+        barcodeEnabled && barcodeChoice.id !== BARCODE_FIELD_DETAIL ? barcodeChoice.id : undefined,
       tags: selectedTags,
       favorite: item?.favorite ?? false,
       color: item && item.kind === kind ? item.color : meta.color,
@@ -413,25 +445,51 @@ export function ItemEditor({
                 />
                 <span>
                   <span className="block text-[13px] font-semibold">
-                    Enable barcode for {meta.detailLabel.toLowerCase()}
+                    Enable barcode
+                    {barcodeEnabled && kind !== "wifi" ? ` for ${barcodeChoice.label.toLowerCase()}` : ""}
                   </span>
                   <span className="mt-0.5 block text-[11.5px] leading-relaxed text-otto-text-dim">
                     {kind === "wifi"
                       ? "Adds a code for the network name. The Wi-Fi QR still includes the password."
                       : kind === "gift_card"
                         ? "Shows the card number as a scannable code at checkout."
-                        : `Shows the ${meta.detailLabel.toLowerCase()} as a scannable code, generated on this device.`}
+                        : "Shows one of this item's fields as a scannable code, generated on this device."}
                   </span>
                 </span>
               </label>
-              {barcodeEnabled && !username.trim() && (
+              {barcodeEnabled && kind !== "wifi" && (
+                <label className="mt-3 block">
+                  <span className="mb-1 block text-[12px] font-semibold text-otto-text-dim">
+                    Field used for the barcode
+                  </span>
+                  <select
+                    value={barcodeChoice.id}
+                    onChange={(event) => setBarcodeFieldId(event.target.value)}
+                    className="w-full rounded-[10px] border border-otto-divider bg-otto-bg px-3 py-2.5 text-[15px]"
+                  >
+                    {barcodeOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                        {option.value ? "" : " (empty)"}
+                      </option>
+                    ))}
+                  </select>
+                  {barcodeChoice.sensitive && (
+                    <span className="mt-1 block text-[11.5px] leading-relaxed text-otto-amber">
+                      This is a secret. Anyone who sees or scans the barcode can read it.
+                    </span>
+                  )}
+                </label>
+              )}
+              {barcodeEnabled && !barcodeText && (
                 <p className="mt-2 text-[11.5px] text-otto-text-dim">
-                  Enter the {meta.detailLabel.toLowerCase()} above to generate the barcode.
+                  The {barcodeChoice.label.toLowerCase()} is empty. Fill it in above, or choose a
+                  different field, to generate the barcode.
                 </p>
               )}
-              {barcodeEnabled && username.trim() && (
+              {barcodeEnabled && barcodeText && (
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {barcodeChoices(username.trim()).map((choice) => (
+                  {barcodeChoices(barcodeText).map((choice) => (
                     <button
                       key={choice.format}
                       type="button"

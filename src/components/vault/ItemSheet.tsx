@@ -23,6 +23,7 @@ import {
   ONLINE_PASSWORD_FIELD,
   ONLINE_USERNAME_FIELD,
 } from "@/lib/vaultItemTypes";
+import { barcodeFieldOptions, resolveBarcodeField } from "@/lib/vaultBarcodeField";
 import {
   type VaultBarcodeFormat,
   type VaultHistoryEntry,
@@ -69,6 +70,7 @@ export function ItemSheet({
   onDelete,
   onFavorite,
   onBarcodeFormat,
+  onBarcodeField,
 }: {
   item: VaultItem;
   tags: VaultTag[];
@@ -79,6 +81,7 @@ export function ItemSheet({
   onDelete: () => void;
   onFavorite: () => void;
   onBarcodeFormat: (format: VaultBarcodeFormat) => void;
+  onBarcodeField: (fieldId: string) => void;
 }) {
   const [view, setView] = useState<"actions" | "credentials" | "barcodes" | "wifi" | "details">(
     "actions"
@@ -91,6 +94,12 @@ export function ItemSheet({
   const onlinePassword = item.customFields?.[ONLINE_PASSWORD_FIELD];
   const meta = kindMeta(item.kind);
   const Icon = meta.icon;
+  const barcodeChoice = resolveBarcodeField(
+    item,
+    item.kind === "wifi" ? undefined : item.barcodeField
+  );
+  const barcodeText = barcodeChoice.value;
+  const barcodeOptions = barcodeFieldOptions(item);
   const itemTags = tags.filter((tag) => item.tags.includes(tag.id));
   const launchUrl = item.website
     ? /^https?:\/\//.test(item.website)
@@ -169,7 +178,7 @@ export function ItemSheet({
                 }}
               />
             )}
-            {item.barcodeEnabled && item.username && (
+            {item.barcodeEnabled && barcodeText && (
               <SheetAction
                 icon={ScanBarcode}
                 label={item.kind === "gift_card" ? "Show gift card barcode" : "Show barcodes"}
@@ -285,10 +294,38 @@ export function ItemSheet({
             </div>
             <FocusedFooter onBack={() => setView("actions")} />
           </>
-        ) : view === "barcodes" && item.username ? (
+        ) : view === "barcodes" && barcodeText ? (
           <>
+            <div className="px-4 pt-2">
+              <p className="text-[12px] text-otto-text-dim">
+                Barcode of{" "}
+                <b className="text-otto-text">{barcodeChoice.label}</b>
+              </p>
+              {item.kind !== "wifi" && barcodeOptions.length > 1 && (
+                <label className="mt-2 block">
+                  <span className="sr-only">Field used for the barcode</span>
+                  <select
+                    value={barcodeChoice.id}
+                    onChange={(event) => onBarcodeField(event.target.value)}
+                    className="w-full rounded-[10px] border border-otto-divider bg-otto-surface px-3 py-2 text-[14px]"
+                  >
+                    {barcodeOptions.map((option) => (
+                      <option key={option.id} value={option.id} disabled={!option.value}>
+                        {option.label}
+                        {option.value ? "" : " (empty)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {barcodeChoice.sensitive && (
+                <p className="mt-1 text-[11.5px] text-otto-amber">
+                  This barcode contains a secret. Anyone who scans it can read it.
+                </p>
+              )}
+            </div>
             <BarcodePanel
-              value={item.username}
+              value={barcodeText}
               format={item.barcodeFormat}
               onFormat={onBarcodeFormat}
             />
@@ -490,6 +527,8 @@ function formatHistoryField(field: string): string {
   if (field === "deletedAt") return "deletion status";
   if (field === "barcodeEnabled") return "barcode setting";
   if (field === "barcodeFormat") return "barcode type";
+  if (field === "barcodeField") return "barcode field";
+  if (field === "sharedFrom") return "sharing details";
   return field.replace(/([A-Z])/g, " $1").toLowerCase();
 }
 

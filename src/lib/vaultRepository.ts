@@ -26,6 +26,16 @@ export type VaultKind =
   | "ssh"
   | "software";
 
+/** Where an item came from when another user shared it with you. */
+export interface VaultSharedFrom {
+  senderId: string;
+  /** The sender's own id for the item, stable across repeat shares. */
+  sourceItemId: string;
+  /** Hash of the shared content as last received, to detect your own edits. */
+  syncedHash: string;
+  receivedAt: string;
+}
+
 export interface VaultItem {
   id: string;
   kind: VaultKind;
@@ -42,6 +52,9 @@ export interface VaultItem {
   customFields?: Record<string, string>;
   barcodeEnabled?: boolean;
   barcodeFormat?: VaultBarcodeFormat;
+  /** Which field the barcode encodes. Unset means the main detail field. */
+  barcodeField?: string;
+  sharedFrom?: VaultSharedFrom;
   deletedAt?: string;
 }
 

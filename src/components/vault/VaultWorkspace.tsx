@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { Repeat, ShieldCheck, Users } from "lucide-react";
+import { dueRoutines } from "@/lib/vaultShareRoutines";
 import { SettingsDetailScreen } from "@/components/settings/SettingsPrimitives";
 import { ItemEditor } from "@/components/vault/ItemEditor";
 import { ItemSheet } from "@/components/vault/ItemSheet";
@@ -12,6 +13,10 @@ import { SecurityScreen } from "@/components/vault/SecurityScreen";
 import { SettingsScreen } from "@/components/vault/SettingsScreen";
 import { TagManager } from "@/components/vault/TagManager";
 import { VaultDataTransfer } from "@/components/vault/VaultDataTransfer";
+import { VaultSharing, type SharingTab } from "@/components/vault/VaultSharing";
+import { useAuth } from "@/hooks/useAuth";
+import type { SharePayload } from "@/lib/vault/sharing";
+import { applyShare, type ShareSelection } from "@/lib/vaultShareImport";
 import { VaultMigrationPrompt } from "@/components/vault/VaultMigrationPrompt";
 import {
   VaultSecuritySettings,
@@ -45,7 +50,11 @@ type Editor = { mode: "create" } | { mode: "edit"; item: VaultItem };
 
 export function VaultWorkspace() {
   const vault = useEncryptedVault();
+  const { user } = useAuth();
   const repository = vault.repository;
+  const sharing = vault.sharing;
+  const [sharingTab, setSharingTab] = useState<SharingTab | null>(null);
+  const [pendingShares, setPendingShares] = useState(0);
   const [tab, setTab] = useState<VaultTab>("vault");
   const [items, setItems] = useState<VaultItem[]>([]);
   const [tags, setTags] = useState<VaultTag[]>([]);
@@ -110,6 +119,28 @@ export function VaultWorkspace() {
     setHealthHiddenUntil(readHealthBannerHide()?.until ?? null);
   }, []);
 
+  const refreshPendingShares = useCallback(async () => {
+    if (!sharing) {
+      setPendingShares(0);
+      return;
+    }
+    try {
+      setPendingShares(await sharing.countPending());
+    } catch {
+      // Sharing may not be installed yet; the Sharing screen explains why.
+      setPendingShares(0);
+    }
+  }, [sharing]);
+
+  useEffect(() => {
+    void refreshPendingShares();
+    if (!sharing) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshPendingShares();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [sharing, refreshPendingShares]);
+
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 1800);
@@ -117,6 +148,7 @@ export function VaultWorkspace() {
   }, [toast]);
 
   const security = useMemo(() => analyzeVaultSecurity(items), [items]);
+  const dueShares = useMemo(() => dueRoutines(vault.shareRoutines), [vault.shareRoutines]);
 
   const filtered = useMemo(
     () =>
@@ -201,6 +233,23 @@ export function VaultWorkspace() {
     setSelected(saved);
   }
 
+  async function saveBarcodeField(fieldId: string) {
+    if (!repository || !selected) return;
+    const saved: VaultItem = {
+      ...selected,
+      barcodeField: fieldId === "detail" ? undefined : fieldId,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await repository.save(saved);
+    } catch {
+      setDataError("The barcode field could not be saved.");
+      return;
+    }
+    setItems((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    setSelected(saved);
+  }
+
   async function removeItem(id: string) {
     if (!repository) return;
     try {
@@ -267,6 +316,34 @@ export function VaultWorkspace() {
     return true;
   }
 
+  async function importSharedItems(
+    payload: SharePayload,
+    selections: ShareSelection[],
+    senderId: string
+  ) {
+    if (!repository) throw new Error("The vault is locked.");
+    const { items: received, newTags, added, updated } = await applyShare({
+      selections,
+      sharedTags: payload.tags,
+      existingTags: tags,
+      senderId,
+    });
+    try {
+      for (const tag of newTags) await repository.saveTag(tag);
+      await saveVaultItems(repository, received, "import");
+    } catch {
+      await loadVaultData();
+      throw new Error("The items could not be saved. Nothing was marked as accepted, so you can retry.");
+    }
+    applyImported(
+      received,
+      newTags,
+      updated === 0
+        ? undefined
+        : `${added ? `Added ${added}, ` : ""}${added ? "updated" : "Updated"} ${updated}`
+    );
+  }
+
   async function importData(importedItems: VaultItem[], newTags: VaultTag[]) {
     if (!repository) return;
     try {
@@ -277,6 +354,10 @@ export function VaultWorkspace() {
       await loadVaultData();
       return;
     }
+    applyImported(importedItems, newTags);
+  }
+
+  function applyImported(importedItems: VaultItem[], newTags: VaultTag[], message?: string) {
     setTags((current) => {
       const merged = new Map(current.map((tag) => [tag.id, tag]));
       newTags.forEach((tag) => merged.set(tag.id, tag));
@@ -288,7 +369,8 @@ export function VaultWorkspace() {
       return [...merged.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     });
     setToast(
-      `Imported ${importedItems.length} ${importedItems.length === 1 ? "item" : "items"}`
+      message ??
+        `Imported ${importedItems.length} ${importedItems.length === 1 ? "item" : "items"}`
     );
   }
 
@@ -399,6 +481,36 @@ export function VaultWorkspace() {
           {dataError}
         </div>
       )}
+      {pendingShares > 0 && sharingTab === null && (
+        <button
+          type="button"
+          onClick={() => setSharingTab("inbox")}
+          className="mb-4 flex w-full items-center gap-3 rounded-xl border border-otto-green/40 bg-otto-green-soft px-3.5 py-3 text-left"
+        >
+          <Users size={18} className="shrink-0 text-otto-green" />
+          <span className="flex-1 text-[13px] font-semibold">
+            {pendingShares === 1
+              ? "Someone shared items with you"
+              : `${pendingShares} people shared items with you`}
+          </span>
+          <span className="text-[12px] font-bold text-otto-green">Review</span>
+        </button>
+      )}
+      {dueShares.length > 0 && sharingTab === null && (
+        <button
+          type="button"
+          onClick={() => setSharingTab("repeat")}
+          className="mb-4 flex w-full items-center gap-3 rounded-xl border border-otto-amber/40 bg-otto-amber-soft px-3.5 py-3 text-left"
+        >
+          <Repeat size={18} className="shrink-0 text-otto-amber" />
+          <span className="flex-1 text-[13px] font-semibold">
+            {dueShares.length === 1
+              ? `Time to resend "${dueShares[0].name}"`
+              : `${dueShares.length} repeat shares are due`}
+          </span>
+          <span className="text-[12px] font-bold text-otto-amber">Open</span>
+        </button>
+      )}
       {(tab === "vault" || tab === "favorites") && (
         <VaultScreen
           items={filtered}
@@ -453,6 +565,8 @@ export function VaultWorkspace() {
           }}
           onSecurity={setSecuritySettings}
           autoLockMinutes={vault.autoLockMinutes}
+          pendingShares={pendingShares}
+          onSharing={() => setSharingTab(pendingShares ? "inbox" : "send")}
         />
       )}
 
@@ -488,6 +602,7 @@ export function VaultWorkspace() {
           onDelete={() => void removeItem(selected.id)}
           onFavorite={() => void saveItem({ ...selected, favorite: !selected.favorite })}
           onBarcodeFormat={(format) => void saveBarcodeFormat(format)}
+          onBarcodeField={(fieldId) => void saveBarcodeField(fieldId)}
         />
       )}
       {editor && (
@@ -516,6 +631,28 @@ export function VaultWorkspace() {
           tags={tags}
           onClose={() => setDataTransfer(false)}
           onImport={importData}
+          onVerifyPassword={vault.verifyMasterPassword}
+        />
+      )}
+      {sharingTab && sharing && user && (
+        <VaultSharing
+          sharing={sharing}
+          email={user.email}
+          items={items}
+          tags={tags}
+          favorites={vault.shareFavorites}
+          onFavoritesChange={vault.updateShareFavorites}
+          routines={vault.shareRoutines}
+          onRoutinesChange={vault.updateShareRoutines}
+          onImportShared={importSharedItems}
+          onClose={() => {
+            setSharingTab(null);
+            void refreshPendingShares();
+          }}
+          onPendingChange={() => void refreshPendingShares()}
+          onToast={setToast}
+          initialTab={sharingTab}
+          pendingCount={pendingShares}
         />
       )}
       {recentlyDeleted && (

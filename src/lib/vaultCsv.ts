@@ -101,7 +101,7 @@ const FIELD_LABELS: Record<string, string> = {
 export type VaultExportScope =
   | { mode: "all" }
   | { mode: "kind"; kind: VaultKind }
-  | { mode: "tag"; tagId: string };
+  | { mode: "tag"; tagIds: string[] };
 
 export interface VaultCsvIssue {
   row?: number;
@@ -382,7 +382,7 @@ export function filterItemsForExport(
     case "kind":
       return active.filter((item) => item.kind === scope.kind);
     case "tag":
-      return active.filter((item) => item.tags.includes(scope.tagId));
+      return active.filter((item) => item.tags.some((tag) => scope.tagIds.includes(tag)));
   }
 }
 
@@ -790,6 +790,9 @@ export function parseVaultCsv(
       barcodeEnabled: columnMap.includes("barcodeEnabled")
         ? barcodeEnabledParsed ?? false
         : existing?.barcodeEnabled ?? false,
+      ...(existing?.barcodeFormat ? { barcodeFormat: existing.barcodeFormat } : {}),
+      ...(existing?.barcodeField ? { barcodeField: existing.barcodeField } : {}),
+      ...(existing?.sharedFrom ? { sharedFrom: existing.sharedFrom } : {}),
       color,
       createdAt: columnMap.includes("createdAt")
         ? optionalString(record.createdAt)
@@ -842,11 +845,11 @@ export function parseVaultCsv(
   };
 }
 
-export function exportFilename(scope: VaultExportScope): string {
+export function exportFilename(scope: VaultExportScope, extension = "csv"): string {
   const date = new Date().toISOString().slice(0, 10);
-  if (scope.mode === "all") return `otto-vault-export-${date}.csv`;
-  if (scope.mode === "kind") return `otto-vault-${scope.kind}-${date}.csv`;
-  return `otto-vault-tag-${date}.csv`;
+  if (scope.mode === "all") return `otto-vault-export-${date}.${extension}`;
+  if (scope.mode === "kind") return `otto-vault-${scope.kind}-${date}.${extension}`;
+  return `otto-vault-tag-${date}.${extension}`;
 }
 
 export const vaultKindOptions = kindGroups.flatMap((group) =>

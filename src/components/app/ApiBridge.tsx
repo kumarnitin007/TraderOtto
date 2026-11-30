@@ -18,7 +18,11 @@ function installApiBridge() {
   const nativeFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     if (typeof input === "string" && input.startsWith("/api/")) {
-      return nativeFetch(apiUrl(input), init);
+      try {
+        return nativeFetch(apiUrl(input), init);
+      } catch (error) {
+        return Promise.reject(error);
+      }
     }
     return nativeFetch(input, init);
   };

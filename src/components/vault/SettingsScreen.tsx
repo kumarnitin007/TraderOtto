@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Tag,
   Trash2,
+  Users,
 } from "lucide-react";
 import { OttoPreferencesEntry } from "@/components/settings/OttoPreferences";
 import { DataTransferRow } from "@/components/settings/DataTransferPrimitives";
@@ -27,6 +28,8 @@ export function SettingsScreen({
   onClearRecents,
   onSecurity,
   autoLockMinutes,
+  pendingShares,
+  onSharing,
 }: {
   tagCount: number;
   onManageTags: () => void;
@@ -37,6 +40,8 @@ export function SettingsScreen({
   onClearRecents: () => void;
   onSecurity: (section: VaultSecuritySection) => void;
   autoLockMinutes: number;
+  pendingShares: number;
+  onSharing: () => void;
 }) {
   return (
     <section>
@@ -53,6 +58,13 @@ export function SettingsScreen({
         <SettingsRow icon={Tag} label="Tags" detail={`${tagCount} tags`} onClick={onManageTags} />
         <div className="mx-3.5 border-t border-otto-divider" />
         <DataTransferRow detail="CSV backup" onClick={onDataTransfer} />
+        <div className="mx-3.5 border-t border-otto-divider" />
+        <SettingsRow
+          icon={Users}
+          label="Share with another user"
+          detail={pendingShares ? `${pendingShares} waiting` : "Encrypted"}
+          onClick={onSharing}
+        />
       </div>
 
       <div className="mt-3 overflow-hidden rounded-2xl bg-otto-surface">

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Download,
   FileUp,
+  Lock,
   Upload,
 } from "lucide-react";
 import { SettingsDetailScreen } from "@/components/settings/SettingsPrimitives";
@@ -14,6 +15,7 @@ import {
   DataTransferCard,
   DataTransferNotice,
 } from "@/components/settings/DataTransferPrimitives";
+import { sortVaultTags } from "@/lib/vaultTagSort";
 import {
   downloadVaultCsv,
   exportFilename,
@@ -25,6 +27,13 @@ import {
   type VaultCsvImportRowMeta,
   type VaultExportScope,
 } from "@/lib/vaultCsv";
+import {
+  decryptVaultExport,
+  downloadEncryptedVaultExport,
+  encryptVaultExport,
+  ENCRYPTED_EXPORT_EXTENSION,
+  isEncryptedVaultExport,
+} from "@/lib/vault/exportFile";
 import type { VaultItem, VaultKind, VaultTag } from "@/lib/vaultRepository";
 
 type ExportMode = VaultExportScope["mode"];
@@ -34,16 +43,26 @@ export function VaultDataTransfer({
   tags,
   onClose,
   onImport,
+  onVerifyPassword,
 }: {
   items: VaultItem[];
   tags: VaultTag[];
   onClose: () => void;
   onImport: (items: VaultItem[], newTags: VaultTag[]) => void | Promise<void>;
+  onVerifyPassword: (password: string) => Promise<boolean>;
 }) {
+  const [protectExport, setProtectExport] = useState(false);
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const [encryptedFileText, setEncryptedFileText] = useState<string | null>(null);
+  const [importPassword, setImportPassword] = useState("");
+  const [decrypting, setDecrypting] = useState(false);
+  const [importError, setImportError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [exportMode, setExportMode] = useState<ExportMode>("all");
   const [exportKind, setExportKind] = useState<VaultKind>("login");
-  const [exportTagId, setExportTagId] = useState<string>(() => tags[0]?.id ?? "");
+  const [exportTagIds, setExportTagIds] = useState<string[]>([]);
   const [preview, setPreview] = useState<VaultCsvImportPreview | null>(null);
   const [fileLabel, setFileLabel] = useState("");
   const [importing, setImporting] = useState(false);
@@ -51,9 +70,14 @@ export function VaultDataTransfer({
 
   const exportScope = useMemo((): VaultExportScope => {
     if (exportMode === "kind") return { mode: "kind", kind: exportKind };
-    if (exportMode === "tag") return { mode: "tag", tagId: exportTagId };
+    if (exportMode === "tag") return { mode: "tag", tagIds: exportTagIds };
     return { mode: "all" };
-  }, [exportMode, exportKind, exportTagId]);
+  }, [exportMode, exportKind, exportTagIds]);
+
+  const sortedTags = useMemo(
+    () => sortVaultTags(tags, items, "name-asc"),
+    [tags, items]
+  );
 
   const exportCount = useMemo(
     () => filterItemsForExport(items, exportScope).length,
@@ -70,14 +94,71 @@ export function VaultDataTransfer({
     [preview]
   );
 
-  function handleExport() {
-    const confirmed = window.confirm(
-      "This CSV will contain readable passwords and secrets. Store it securely and delete it when finished. Continue?"
-    );
-    if (!confirmed) return;
+  async function handleExport() {
     const subset = filterItemsForExport(items, exportScope);
     const csv = vaultItemsToCsv(subset, tags);
-    downloadVaultCsv(exportFilename(exportScope), csv);
+
+    if (!protectExport) {
+      const confirmed = window.confirm(
+        "This CSV will contain readable passwords and secrets. Store it securely and delete it when finished. Continue?"
+      );
+      if (!confirmed) return;
+      downloadVaultCsv(exportFilename(exportScope), csv);
+      return;
+    }
+
+    if (!exportPassword) {
+      setExportError("Enter your vault master password.");
+      return;
+    }
+    setExportBusy(true);
+    setExportError("");
+    try {
+      if (!(await onVerifyPassword(exportPassword))) {
+        setExportError("Incorrect master password.");
+        return;
+      }
+      const encrypted = await encryptVaultExport(csv, exportPassword);
+      downloadEncryptedVaultExport(
+        exportFilename(exportScope, ENCRYPTED_EXPORT_EXTENSION),
+        encrypted
+      );
+      setExportPassword("");
+    } catch (cause) {
+      setExportError(
+        cause instanceof Error ? cause.message : "Could not create the protected export."
+      );
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  function showCsvPreview(text: string) {
+    const nextPreview = parseVaultCsv(text, items, tags);
+    setPreview(nextPreview);
+    setSelectedIds(
+      new Set(
+        nextPreview.items
+          .filter((_, index) => nextPreview.rows[index]?.action !== "duplicate")
+          .map((item) => item.id)
+      )
+    );
+  }
+
+  async function decryptSelectedFile() {
+    if (!encryptedFileText || !importPassword) return;
+    setDecrypting(true);
+    setImportError("");
+    try {
+      const csv = await decryptVaultExport(encryptedFileText, importPassword);
+      showCsvPreview(csv);
+      setEncryptedFileText(null);
+      setImportPassword("");
+    } catch (cause) {
+      setImportError(cause instanceof Error ? cause.message : "Could not decrypt the file.");
+    } finally {
+      setDecrypting(false);
+    }
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -86,18 +167,18 @@ export function VaultDataTransfer({
     if (!file) return;
 
     setFileLabel(file.name);
+    setPreview(null);
+    setEncryptedFileText(null);
+    setImportError("");
+    setImportPassword("");
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
-      const nextPreview = parseVaultCsv(text, items, tags);
-      setPreview(nextPreview);
-      setSelectedIds(
-        new Set(
-          nextPreview.items
-            .filter((_, index) => nextPreview.rows[index]?.action !== "duplicate")
-            .map((item) => item.id)
-        )
-      );
+      if (isEncryptedVaultExport(text)) {
+        setEncryptedFileText(text);
+        return;
+      }
+      showCsvPreview(text);
     };
     reader.onerror = () => {
       setPreview({
@@ -137,17 +218,19 @@ export function VaultDataTransfer({
   return (
     <SettingsDetailScreen title="Import & export" eyebrow="Vault data" onClose={onClose}>
         <p className="mb-4 text-[13px] leading-relaxed text-otto-text-dim">
-          Export a subset of your vault or import items from a vault-format CSV.
+          Export a subset of your vault or import items from a vault-format CSV or a
+          password-protected export.
         </p>
         <DataTransferNotice tone="warning">
-          CSV exports are plaintext and include readable secrets. They are not protected by your
-          master password.
+          Plain CSV exports are plaintext and include readable secrets. Optionally, protect an
+          export with your master password to encrypt it. A protected export cannot be opened
+          without that password, so keep it safe.
         </DataTransferNotice>
 
         <DataTransferCard
           icon={Download}
           title="Export vault"
-          description="Choose all items, one category, or one tag. The CSV includes the selected secrets in readable form."
+          description="Choose all items, one category, or one tag. Download a readable CSV, or optionally protect the file with your master password."
           className="mt-3"
         >
           <fieldset className="space-y-2">
@@ -168,7 +251,7 @@ export function VaultDataTransfer({
               checked={exportMode === "tag"}
               onChange={() => setExportMode("tag")}
               label="By tag"
-              detail="Items with a tag"
+              detail="Items with selected tags"
             />
           </fieldset>
 
@@ -192,34 +275,106 @@ export function VaultDataTransfer({
           )}
 
           {exportMode === "tag" && (
+            <fieldset className="mt-3">
+              <legend className="mb-1 block text-[12px] font-medium text-otto-text-dim">
+                Tags
+                <span className="ml-1 font-normal text-otto-text-faint">
+                  {exportTagIds.length
+                    ? `${exportTagIds.length} selected · items with any of them`
+                    : "Select one or more"}
+                </span>
+              </legend>
+              {sortedTags.length ? (
+                <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl bg-otto-bg p-1.5">
+                  {sortedTags.map((tag) => (
+                    <label
+                      key={tag.id}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-otto-surface"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={exportTagIds.includes(tag.id)}
+                        onChange={() =>
+                          setExportTagIds((current) =>
+                            current.includes(tag.id)
+                              ? current.filter((id) => id !== tag.id)
+                              : [...current, tag.id]
+                          )
+                        }
+                        className="h-4 w-4 accent-otto-green"
+                      />
+                      <i
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: tag.color }}
+                      />
+                      <span className="flex-1 text-[14px]">{tag.name}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-xl bg-otto-bg px-3 py-2.5 text-[13px] text-otto-text-dim">
+                  No tags yet
+                </p>
+              )}
+            </fieldset>
+          )}
+
+          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl bg-otto-bg px-3 py-2.5">
+            <input
+              type="checkbox"
+              checked={protectExport}
+              onChange={(event) => {
+                setProtectExport(event.target.checked);
+                setExportError("");
+              }}
+              className="mt-0.5 h-4 w-4 accent-otto-green"
+            />
+            <span>
+              <span className="flex items-center gap-1.5 text-[14px] font-medium">
+                <Lock size={14} />
+                Protect with master password (optional)
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-otto-text-faint">
+                Encrypts the file on this device (AES-256-GCM, Argon2id). Importing it later asks
+                for the same master password.
+              </span>
+            </span>
+          </label>
+
+          {protectExport && (
             <label className="mt-3 block">
-              <span className="mb-1 block text-[12px] font-medium text-otto-text-dim">Tag</span>
-              <select
-                value={exportTagId}
-                onChange={(event) => setExportTagId(event.target.value)}
-                disabled={!tags.length}
-                className="w-full rounded-[10px] border border-otto-divider bg-otto-bg px-3 py-2.5 text-[15px] disabled:opacity-50"
-              >
-                {!tags.length ? (
-                  <option value="">No tags yet</option>
-                ) : (
-                  tags.map((tag) => (
-                    <option key={tag.id} value={tag.id}>
-                      {tag.name}
-                    </option>
-                  ))
-                )}
-              </select>
+              <span className="mb-1 block text-[12px] font-medium text-otto-text-dim">
+                Master password
+              </span>
+              <input
+                type="password"
+                value={exportPassword}
+                onChange={(event) => {
+                  setExportPassword(event.target.value);
+                  setExportError("");
+                }}
+                autoComplete="current-password"
+                placeholder="Enter your vault master password"
+                className="w-full rounded-[10px] border border-otto-divider bg-otto-bg px-3 py-2.5 !text-[15px]"
+              />
             </label>
+          )}
+
+          {exportError && (
+            <p className="mt-2 text-[12px] font-medium text-otto-red">{exportError}</p>
           )}
 
           <div className="mt-4">
           <DataTransferButton
-            onClick={handleExport}
-            disabled={exportCount === 0}
+            onClick={() => void handleExport()}
+            disabled={exportCount === 0 || exportBusy}
           >
-            <Download size={14} />
-            Download CSV ({exportCount})
+            {protectExport ? <Lock size={14} /> : <Download size={14} />}
+            {exportBusy
+              ? "Encrypting…"
+              : protectExport
+                ? `Download protected file (${exportCount})`
+                : `Download CSV (${exportCount})`}
           </DataTransferButton>
           </div>
         </DataTransferCard>
@@ -227,14 +382,14 @@ export function VaultDataTransfer({
         <DataTransferCard
           icon={Upload}
           title="Import vault"
-          description="Choose an Otto Vault CSV. Review new, updated, duplicate, and skipped rows before saving."
+          description="Choose an Otto Vault CSV or a password-protected export. Review new, updated, duplicate, and skipped rows before saving."
           tone="accent"
           className="mt-3"
         >
           <input
             ref={fileInputRef}
             type="file"
-            accept=".csv,text/csv"
+            accept=".csv,.ottovault,text/csv,application/json"
             className="sr-only"
             onChange={handleFileChange}
           />
@@ -243,8 +398,40 @@ export function VaultDataTransfer({
             onClick={() => fileInputRef.current?.click()}
           >
             <FileUp size={14} />
-            {fileLabel ? fileLabel : "Choose CSV file"}
+            {fileLabel ? fileLabel : "Choose CSV or protected file"}
           </DataTransferButton>
+
+          {encryptedFileText && (
+            <div className="mt-3 space-y-2 rounded-xl bg-otto-bg px-3 py-3">
+              <p className="flex items-center gap-1.5 text-[13px] font-semibold">
+                <Lock size={14} />
+                This file is password protected
+              </p>
+              <input
+                type="password"
+                value={importPassword}
+                onChange={(event) => {
+                  setImportPassword(event.target.value);
+                  setImportError("");
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void decryptSelectedFile();
+                }}
+                autoComplete="current-password"
+                placeholder="Master password used for the export"
+                className="w-full rounded-[10px] border border-otto-divider bg-otto-surface px-3 py-2.5 !text-[15px]"
+              />
+              {importError && (
+                <p className="text-[12px] font-medium text-otto-red">{importError}</p>
+              )}
+              <DataTransferButton
+                onClick={() => void decryptSelectedFile()}
+                disabled={!importPassword || decrypting}
+              >
+                {decrypting ? "Decrypting…" : "Decrypt and preview"}
+              </DataTransferButton>
+            </div>
+          )}
           <button
             type="button"
             onClick={() =>

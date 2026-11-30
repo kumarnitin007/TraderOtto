@@ -7,7 +7,7 @@ A privacy-focused personal workspace: an **options trade journal**, a **zero-kno
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%7C%20Auth%20%7C%20Edge%20Functions-3ECF8E?logo=supabase&logoColor=white)
 ![Capacitor](https://img.shields.io/badge/Capacitor-Android-119EFF?logo=capacitor&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-129%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-167%20passing-brightgreen)
 
 ---
 
@@ -21,7 +21,7 @@ This is a multi-product application with a security-sensitive core, not a CRUD d
 | **Defense in depth** | Row-level security on all 29 tables, plus `CHECK` constraints that re-validate crypto parameter shapes in the database | [`Design/supabase/`](Design/supabase) |
 | **Ports-and-adapters data layer** | UI depends on repository interfaces; storage backends (IndexedDB prototype, Supabase) are swappable | [`src/lib/data/`](src/lib/data), [`src/lib/vaultRepository.ts`](src/lib/vaultRepository.ts) |
 | **Serverless backend without a server** | Static-exported frontend + Supabase Edge Functions (Deno) that keep third-party API keys off the client | [`supabase/functions/`](supabase/functions), [`src/lib/apiUrl.ts`](src/lib/apiUrl.ts) |
-| **Pure, tested domain logic** | Risk scoring, P&L, OCC option symbols, a formula engine, import de-duplication, notification cool-downs | [`src/lib/`](src/lib), 35 test files |
+| **Pure, tested domain logic** | Risk scoring, P&L, OCC option symbols, a formula engine, import de-duplication, notification cool-downs | [`src/lib/`](src/lib), 40 test files |
 | **Structured LLM integration** | OpenAI Responses API with strict JSON-schema output, timeouts and typed results | [`supabase/functions/_shared/common.ts`](supabase/functions/_shared/common.ts) |
 | **Multi-platform delivery** | One codebase → browser + Android APK + Google TV (D-pad spatial navigation) | [`capacitor.config.ts`](capacitor.config.ts), [`AndroidBridge.tsx`](src/components/app/AndroidBridge.tsx) |
 
@@ -182,6 +182,8 @@ sequenceDiagram
 | **Uniform failure mode** | Missing vault and wrong password return the same error, so the response doesn't reveal whether a vault exists. |
 | **Constant-time verifier comparison** | Avoids a timing side-channel on the unlock check. |
 | **Session lifecycle** | Key held in memory only and zeroized on lock (best-effort in JS). Inactivity auto-lock is configurable (1/5/15/30 min), re-evaluated on tab visibility changes so throttled timers can't extend a session, and a `BroadcastChannel` locks every open tab together. |
+| **Optional password-protected exports** | When the user opts in, exports are encrypted on-device with AES-256-GCM under an Argon2id key derived from the master password and a fresh random salt ([`exportFile.ts`](src/lib/vault/exportFile.ts)). The file is self-describing (KDF parameters and salt travel with it), so it opens on any device with only the master password. The password is verified against the vault before export, and tampering or a wrong password fails authentication. |
+| **End-to-end encrypted sharing** | Users can send selected items to another user, who reviews a sender-supplied note and chooses to accept or decline. Each user has an ECDH P-256 keypair, with the private key wrapped by the vault key. A share uses authenticated ephemeral-static Diffie-Hellman with HKDF-SHA-256 ([`sharing.ts`](src/lib/vault/sharing.ts)), so only the recipient can decrypt it and the server cannot forge one that appears to come from someone else. The ciphertext is bound to the share, sender and recipient (replay and swap attacks fail), and is wiped on accept, decline, revoke or expiry. Database triggers enforce the allowed status transitions per party, and users appear in the directory only if they opt in ([`vault-sharing.sql`](Design/supabase/vault-sharing.sql)). Accepted items keep their tags (matched by name). Items carry a link to the sender's original plus a SHA-256 of what was last synced, so a re-share is classified as new, unchanged or an update, and a recipient's hand edits are detected and flagged before they are overwritten ([`vaultShareImport.ts`](src/lib/vaultShareImport.ts)). Senders can save a tag-based share as a repeat share, stored encrypted under the vault key ([`vaultShareRoutines.ts`](src/lib/vaultShareRoutines.ts)). |
 | **Migration guard** | If legacy plaintext data exists in the browser, or its presence can't be verified, the encrypted vault is blocked until it is migrated and wiped, so secrets aren't left behind. |
 | **Bounded concurrency** | Decryption and DB writes run in batches (12 crypto ops, 100 rows) so large imports don't freeze the UI or exceed request limits. |
 
@@ -217,7 +219,7 @@ Users define their own lists and columns, including computed columns (such as da
 ## Testing
 
 ```bash
-npx vitest run     # 35 test files, 129 tests
+npx vitest run     # 40 test files, 167 tests
 ```
 
 Tests target the logic where mistakes are expensive: cryptography, P&L and risk math, import/de-duplication, the formula engine, notification rules and CSV transfer. Pure-function design keeps them fast (about 4 seconds for the full suite) and free of mocking frameworks.
@@ -229,7 +231,8 @@ Tests target the logic where mistakes are expensive: cryptography, P&L and risk 
 - **Only the Vault is end-to-end encrypted.** Trades, journal entries, balances and other workspaces rely on TLS and row-level security, so the hosting provider could read them. Encrypting everything would break server-side features such as the AI analysis and notifications.
 - **No account recovery for the Vault.** This is intentional for a zero-knowledge design. Losing the master password means losing the vault.
 - **Master password floor is 5 characters** (14+ is recommended in the UI). This favours usability for a personal tool; Argon2id is the compensating control. A strength meter and a higher floor are on the roadmap.
-- **Plaintext CSV export** of the Vault exists for portability and should be treated as sensitive.
+- **Shares are one-off pushes, and public keys are trusted on first use.** Accepted items never sync live with the sender's. A later share of the same item shows as an update, and the app warns if the recipient edited it by hand. A malicious server could substitute a user's public key, so the app shows key fingerprints for users to compare out of band. Repeat shares warn if a saved recipient's key changes, but a first-time contact is still trusted on first use. Favorite recipients are stored as user ids in the vault's settings. Repeat shares are reminders: sending needs an unlocked vault, so they cannot run unattended.
+- **Plain CSV export** of the Vault remains available as an opt-out for portability and should be treated as sensitive. Encrypting an export is an optional choice at export time.
 - **Alerts are evaluated client-side**, so they fire while the app is open. A server-side scheduler would be needed for fully background alerts.
 - **Edge Functions use a permissive CORS header** and verify the bearer token in-function (`--no-verify-jwt`) because some market-data endpoints are intentionally public. Authentication is token-based, not cookie-based, which limits the CSRF exposure.
 - **The `window.fetch` bridge** is a pragmatic migration seam. A typed API client would be the cleaner long-term end state.
@@ -282,7 +285,7 @@ cp .env.example .env        # fill in the values below
 npm run dev                 # http://localhost:3000
 ```
 
-1. **Database:** run the SQL files in `Design/supabase/` in the Supabase SQL editor (start with `schema.sql`, then `vault-schema.sql` and the workspace schemas you need).
+1. **Database:** run the SQL files in `Design/supabase/` in the Supabase SQL editor (start with `schema.sql`, then `vault-schema.sql`, then `vault-sharing.sql` if you want vault sharing, and the other workspace schemas you need).
 2. **Frontend env** (public): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Never put the service-role key here.
 3. **Server secrets** (Supabase function secrets, not the client): `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`, `FINNHUB_API_KEY`, `OPENAI_API_KEY`, and optionally `SENDGRID_API_KEY` / `TELEGRAM_BOT_TOKEN`. See [`.env.example`](.env.example).
 4. **Deploy Edge Functions:** `npx supabase functions deploy <name> --no-verify-jwt` (full list in [`Design/ANDROID_APK.md`](Design/ANDROID_APK.md)).

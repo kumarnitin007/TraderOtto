@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { useAuth } from "@/hooks/useAuth";
 import { getSupabaseClient } from "@/lib/supabase";
 import { createSupabaseVaultRepository } from "@/lib/data/supabaseVaultRepository";
+import { createVaultSharing, type VaultSharing } from "@/lib/data/supabaseShareRepository";
 import {
   changeVaultMasterPassword,
   createVaultEnvelopeForUser,
@@ -19,6 +20,12 @@ import {
   type VaultRepository,
 } from "@/lib/vaultRepository";
 import { migratePlaintextVault } from "@/lib/vault/migratePlaintextVault";
+import {
+  decryptRoutines,
+  encryptRoutines,
+  ROUTINE_MAX,
+  type ShareRoutine,
+} from "@/lib/vaultShareRoutines";
 
 export type EncryptedVaultStatus =
   | "loading"
@@ -47,6 +54,10 @@ export function useEncryptedVault() {
   const { user } = useAuth();
   const [status, setStatus] = useState<EncryptedVaultStatus>("loading");
   const [repository, setRepository] = useState<VaultRepository | null>(null);
+  const [sharing, setSharing] = useState<VaultSharing | null>(null);
+  const [shareFavorites, setShareFavoritesState] = useState<string[]>([]);
+  const [shareRoutines, setShareRoutines] = useState<ShareRoutine[]>([]);
+  const sharingRef = useRef<VaultSharing | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [autoLockMinutes, setAutoLockMinutesState] = useState(
@@ -73,6 +84,10 @@ export function useEncryptedVault() {
       clearTimer();
       sessionRef.current?.destroy();
       sessionRef.current = null;
+      sharingRef.current?.destroy();
+      sharingRef.current = null;
+      setSharing(null);
+      setShareRoutines([]);
       setRepository(null);
       setMigrationPending(false);
       setError("");
@@ -214,6 +229,23 @@ export function useEncryptedVault() {
           user.id,
           toSupabaseVaultSession(session)
         )
+      );
+      const nextSharing = createVaultSharing(
+        supabase,
+        { id: user.id, email: user.email },
+        { vaultKey: session.vaultKey }
+      );
+      sharingRef.current?.destroy();
+      sharingRef.current = nextSharing;
+      setSharing(nextSharing);
+      const favorites = settingsRef.current.shareFavorites;
+      setShareFavoritesState(
+        Array.isArray(favorites)
+          ? favorites.filter((id): id is string => typeof id === "string")
+          : []
+      );
+      setShareRoutines(
+        await decryptRoutines(session.vaultKey, user.id, settingsRef.current.shareRoutines)
       );
       const counts = await loadLocalCounts();
       if (!counts) {
@@ -368,6 +400,55 @@ export function useEncryptedVault() {
     [user]
   );
 
+  const updateShareFavorites = useCallback(
+    async (ids: string[]) => {
+      const previous = shareFavorites;
+      setShareFavoritesState(ids);
+      try {
+        await updateSettings({ shareFavorites: ids });
+      } catch (cause) {
+        setShareFavoritesState(previous);
+        throw cause;
+      }
+    },
+    [shareFavorites, updateSettings]
+  );
+
+  /** Saves the repeat-share list, encrypted under the vault key. */
+  const updateShareRoutines = useCallback(
+    async (routines: ShareRoutine[]) => {
+      const session = sessionRef.current;
+      if (!session || !user) throw new Error("The vault is locked.");
+      if (routines.length > ROUTINE_MAX) {
+        throw new Error(`You can keep up to ${ROUTINE_MAX} repeat shares.`);
+      }
+      const previous = shareRoutines;
+      setShareRoutines(routines);
+      try {
+        await updateSettings({
+          shareRoutines: await encryptRoutines(session.vaultKey, user.id, routines),
+        });
+      } catch (cause) {
+        setShareRoutines(previous);
+        throw cause;
+      }
+    },
+    [shareRoutines, updateSettings, user]
+  );
+
+  /** Checks a master password against the vault without changing the session. */
+  const verifyMasterPassword = useCallback(
+    async (password: string) => {
+      const supabase = supabaseRef.current;
+      if (!supabase || !user || !sessionRef.current) return false;
+      const result = await unlockVaultEnvelope(supabase, user.id, password);
+      if (!result.ok) return false;
+      result.data.destroy();
+      return true;
+    },
+    [user]
+  );
+
   const migrate = useCallback(async () => {
     const supabase = supabaseRef.current;
     const session = sessionRef.current;
@@ -430,6 +511,12 @@ export function useEncryptedVault() {
     retry: initialize,
     updateAutoLock,
     changePassword,
+    verifyMasterPassword,
+    sharing,
+    shareFavorites,
+    updateShareFavorites,
+    shareRoutines,
+    updateShareRoutines,
     migrate,
     discardPlaintext,
   };

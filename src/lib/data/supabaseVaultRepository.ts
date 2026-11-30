@@ -37,6 +37,8 @@ type ItemPayload = {
   customFields?: Record<string, string>;
   barcodeEnabled?: boolean;
   barcodeFormat?: VaultItem["barcodeFormat"];
+  barcodeField?: string;
+  sharedFrom?: VaultItem["sharedFrom"];
 };
 
 type ItemRow = {
@@ -137,6 +139,8 @@ function payloadFromItem(item: VaultItem): ItemPayload {
     customFields: item.customFields,
     barcodeEnabled: item.barcodeEnabled,
     barcodeFormat: item.barcodeFormat,
+    barcodeField: item.barcodeField,
+    sharedFrom: item.sharedFrom,
   };
 }
 
@@ -229,6 +233,8 @@ function rowToItem(
     customFields: payload.customFields,
     barcodeEnabled: payload.barcodeEnabled,
     barcodeFormat: payload.barcodeFormat,
+    barcodeField: payload.barcodeField,
+    sharedFrom: payload.sharedFrom,
     tags: tagIds,
     favorite: row.favorite,
     color: row.color ?? "",
