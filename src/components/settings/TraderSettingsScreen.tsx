@@ -74,7 +74,7 @@ export function TraderSettingsScreen({
       </div>
 
       <p className="mt-6 text-center text-[12px] leading-relaxed text-otto-text-faint">
-        Changes save automatically to your private Trader Otto profile.
+        Changes save automatically to your private Otto HQ profile.
       </p>
     </section>
   );

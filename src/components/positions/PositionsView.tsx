@@ -13,6 +13,8 @@ import { TradeScopeToggle } from "@/components/ui/TradeScopeToggle";
 import { TradeRow } from "@/components/positions/TradeRow";
 import { PositionTickerDrawer } from "@/components/positions/PositionTickerDrawer";
 import { PositionsScreenshotImport } from "@/components/positions/PositionsScreenshotImport";
+import { BrokerPositions } from "@/components/positions/BrokerPositions";
+import { brokerPortfolioAvailable } from "@/hooks/useBrokerPortfolio";
 import type { ClosePayload } from "@/types/trade";
 import { WatchGroupView } from "@/components/groups/WatchGroupView";
 import {
@@ -34,8 +36,10 @@ import { usePositionEarnings } from "@/hooks/usePositionEarnings";
 
 /** 10 letters keeps Open, Tracked, and two list names readable on a phone row. */
 const LIST_TAB_CHARS = 10;
-const PINNED_LISTS = 2;
 const TRACKED_VIEW = "tracked";
+const BROKERS_VIEW = "brokers";
+// The Brokers tab takes one slot in the tab row, so one fewer list is pinned.
+const PINNED_LISTS = brokerPortfolioAvailable ? 1 : 2;
 function tabLabel(name: string) {
   const trimmed = name.trim();
   if (trimmed.length <= LIST_TAB_CHARS) return trimmed;
@@ -109,7 +113,8 @@ export function PositionsView() {
     if (
       groupsLoading ||
       selectedView === "positions" ||
-      selectedView === TRACKED_VIEW
+      selectedView === TRACKED_VIEW ||
+      (selectedView === BROKERS_VIEW && brokerPortfolioAvailable)
     ) {
       return;
     }
@@ -258,6 +263,15 @@ export function PositionsView() {
               label: "Tracked",
               title: "Trades you starred to follow closely",
             },
+            ...(brokerPortfolioAvailable
+              ? [
+                  {
+                    value: BROKERS_VIEW,
+                    label: "Brokers",
+                    title: "Live positions from your connected brokers",
+                  },
+                ]
+              : []),
             ...pinnedGroups.map((group) => ({
               value: group.id,
               label: tabLabel(group.name),
@@ -267,7 +281,9 @@ export function PositionsView() {
         />
       </div>
 
-      {selectedGroup ? (
+      {selectedView === BROKERS_VIEW && brokerPortfolioAvailable ? (
+        <BrokerPositions />
+      ) : selectedGroup ? (
         <WatchGroupView group={selectedGroup} />
       ) : (
         <>

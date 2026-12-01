@@ -200,6 +200,7 @@ export function TradeForm() {
         strategy: draft.strategy ?? STRATEGIES[0],
         rolledFromTradeId: draft.rolledFromTradeId ?? "",
         notes: draft.notes,
+        ...draft.form,
       });
       setShowBanner(false);
       window.sessionStorage.removeItem(AI_TRADE_DRAFT_KEY);

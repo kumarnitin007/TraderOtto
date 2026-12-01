@@ -407,7 +407,7 @@ export function VaultUnlockScreen({
             <div className="mt-6 rounded-2xl bg-otto-surface px-4 py-4">
               <h2 className="text-[15px] font-bold">What to check</h2>
               <ol className="mt-3 list-decimal space-y-2 pl-5 text-[13px] leading-relaxed text-otto-text-dim">
-                <li>Sign in to Trader Otto with a Supabase account.</li>
+                <li>Sign in to Otto HQ with a Supabase account.</li>
                 <li>
                   Apply the vault schema in Supabase (
                   <code className="text-[12px] text-otto-text">ov_vaults</code>,{" "}

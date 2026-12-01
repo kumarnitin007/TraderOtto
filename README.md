@@ -1,4 +1,4 @@
-# Otto's World
+# Otto HQ
 
 A privacy-focused personal workspace: an **options trade journal**, a **zero-knowledge password vault**, and lightweight trackers for books, journaling, life events, bank balances and custom data. It runs as a web app and as a packaged **Android / Google TV** app from a single TypeScript codebase.
 

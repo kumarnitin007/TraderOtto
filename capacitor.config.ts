@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.traderotto.app",
-  appName: "Otto's World",
+  appName: "Otto HQ",
   webDir: "out",
   server: {
     androidScheme: "https",

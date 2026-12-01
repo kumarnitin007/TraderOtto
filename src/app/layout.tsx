@@ -14,7 +14,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Otto's World",
+  title: "Otto HQ",
   description: "Trader, vault, books, journal, and life",
   icons: {
     icon: [{ url: "/icon.png", type: "image/png" }],

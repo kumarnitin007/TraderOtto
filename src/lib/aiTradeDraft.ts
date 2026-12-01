@@ -17,11 +17,17 @@ const CODE_TO_STRATEGY: Record<string, Strategy> = {
   "long put": "Long Put",
 };
 
+/** Form fields a draft may prefill beyond ticker and strategy (all text, as typed in the form). */
+export type TradeDraftForm = Partial<
+  Record<"expiry" | "contracts" | "shortStrike" | "longStrike" | "callShort" | "callLong" | "premiumOpen", string>
+>;
+
 export type AiTradeDraft = {
   ticker: string;
   strategy: Strategy | null;
   notes: string;
   rolledFromTradeId?: string;
+  form?: TradeDraftForm;
 };
 
 export function matchAiStrategy(value: string): Strategy | null {
