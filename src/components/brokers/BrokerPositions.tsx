@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronDown, Link2, RefreshCw } from "lucide-react";
 import { useTrades } from "@/hooks/useTrades";
@@ -25,6 +26,15 @@ const SCOPES: { id: Scope; label: string }[] = [
   { id: "options", label: "Options" },
   { id: "stocks", label: "Stocks" },
 ];
+
+function timeAgo(iso: string): string {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  return `${Math.round(hours / 24)} d ago`;
+}
 
 const signed = (n: number) => `${n >= 0 ? "+" : ""}${fmtMoney(n)}`;
 const pnlColor = (n: number | null) =>
@@ -233,12 +243,14 @@ function StockRow({
 export function BrokerPositions() {
   const router = useRouter();
   const { trades } = useTrades();
-  const { data, error, loading, refresh } = useBrokerPortfolio(true);
+  const { data, loaded, syncing, error, sync } = useBrokerPortfolio();
   const [scope, setScope] = useState<Scope>("all");
   const [accountId, setAccountId] = useState("all");
   const [expanded, setExpanded] = useState<string | null>(null);
 
+  const needsSetup = error ? ["not_connected", "not_configured"].includes(error.code) : false;
   const accounts = useMemo(() => (data?.accounts ?? []).filter((a) => !a.skipped), [data]);
+  const failedAccounts = useMemo(() => accounts.filter((a) => a.error), [accounts]);
   const selected = useMemo(
     () => (accountId === "all" ? accounts : accounts.filter((a) => a.id === accountId)),
     [accounts, accountId]
@@ -282,7 +294,27 @@ export function BrokerPositions() {
 
   return (
     <div>
-      <div className="mb-2 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Brokers</h1>
+          <p className="text-[12.5px] text-otto-text-dim">
+            {data
+              ? `Saved ${timeAgo(data.fetchedAt)} · read-only`
+              : "Positions from Robinhood, Fidelity and more"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void sync()}
+          disabled={syncing || !loaded}
+          className="flex shrink-0 items-center gap-1.5 rounded-full bg-otto-text px-3.5 py-2 text-[12.5px] font-semibold text-otto-bg disabled:opacity-60"
+        >
+          <RefreshCw size={14} className={syncing ? "animate-spin" : ""} />
+          {syncing ? "Syncing…" : "Sync now"}
+        </button>
+      </div>
+
+      <div className={`mb-2 flex flex-wrap items-center gap-2 ${data ? "" : "hidden"}`}>
         <div className="inline-flex shrink-0 rounded-full border border-otto-divider p-0.5">
           {SCOPES.map((option) => (
             <button
@@ -326,33 +358,48 @@ export function BrokerPositions() {
             />
           </div>
         )}
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={loading}
-          aria-label="Refresh broker positions"
-          title="Refresh"
-          className="ml-auto flex h-8 w-8 items-center justify-center rounded-full border border-otto-divider text-otto-text-dim disabled:opacity-60"
-        >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-        </button>
       </div>
 
       {error && (
         <div className="mb-3 rounded-xl border border-otto-amber/30 bg-otto-amber-soft px-3 py-2.5 text-xs text-otto-amber">
           <div className="flex items-center gap-1.5 font-semibold">
             <Link2 size={13} />
-            {error.kind === "offline" ? "Broker connection isn't running" : "Couldn't load broker positions"}
+            {needsSetup ? "Connect your brokerage" : data ? "Couldn't sync" : "Couldn't load broker positions"}
           </div>
           <p className="mt-1 text-otto-text-dim">
-            {error.kind === "offline"
-              ? "Start it in a terminal with node scripts/snaptrade-poc-server.mjs, then tap refresh."
+            {needsSetup
+              ? "Link Robinhood, Fidelity or another broker in Settings to see your real positions here."
               : error.message}
           </p>
+          {needsSetup && (
+            <Link
+              href="/settings/#brokers"
+              className="mt-2 inline-block rounded-full bg-otto-text px-3 py-1.5 text-[11.5px] font-semibold text-otto-bg"
+            >
+              Open brokerage settings
+            </Link>
+          )}
         </div>
       )}
 
-      {!data && loading && <div className="px-1 py-10 text-center text-sm text-otto-text-faint">Loading brokers…</div>}
+      {failedAccounts.length > 0 && (
+        <div className="mb-3 rounded-xl border border-otto-amber/30 bg-otto-amber-soft px-3 py-2 text-xs text-otto-amber">
+          Couldn&apos;t refresh {failedAccounts.map(shortAccount).join(", ")}, so its last saved positions are shown.
+          Tap Sync now to retry.
+        </div>
+      )}
+
+      {!loaded && <div className="px-1 py-10 text-center text-sm text-otto-text-faint">Loading saved positions…</div>}
+
+      {loaded && !data && !error && (
+        <div className="rounded-2xl bg-otto-surface px-4 py-8 text-center">
+          <p className="text-[15px] font-bold">No positions saved yet</p>
+          <p className="mx-auto mt-1 max-w-[320px] text-[13px] leading-relaxed text-otto-text-dim">
+            Tap Sync now to fetch your current positions from your brokers. They&apos;re saved, so this screen opens with
+            them next time.
+          </p>
+        </div>
+      )}
 
       {data && (
         <>
@@ -410,8 +457,8 @@ export function BrokerPositions() {
           )}
 
           <p className="px-1 text-[11px] text-otto-text-faint">
-            Read-only from your brokers via SnapTrade, as of {new Date(data.fetchedAt).toLocaleTimeString()}. Prices can
-            lag the broker by a few minutes.
+            Read-only from your brokers via SnapTrade. Last synced {new Date(data.fetchedAt).toLocaleString()}; tap Sync
+            now for current positions. Prices can lag the broker by a few minutes.
           </p>
         </>
       )}

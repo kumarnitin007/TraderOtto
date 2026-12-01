@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { BrokerSettings, BROKER_RETURN_HASH } from "@/components/settings/BrokerSettings";
 import { NotificationSettings } from "@/components/settings/NotificationSettings";
 import type { TraderSettingsSection } from "@/components/settings/NotificationSettings";
 import { PositionFilterSettings } from "@/components/settings/PositionFilterSettings";
@@ -15,10 +16,18 @@ const SECTION_META: Record<TraderSettingsSection, { title: string; eyebrow: stri
   filters: { title: "Positions filters", eyebrow: "Trading settings" },
   timing: { title: "Timing & quiet hours", eyebrow: "Notification settings" },
   data: { title: "Import & export", eyebrow: "Trade data" },
+  brokers: { title: "Brokerage connections", eyebrow: "Trade data" },
 };
 
 export default function SettingsPage() {
   const [section, setSection] = useState<TraderSettingsSection | null>(null);
+
+  // Deep link: /settings/#brokers (used by the Brokers tab and the SnapTrade return redirect).
+  useEffect(() => {
+    if (window.location.hash === BROKER_RETURN_HASH) {
+      setSection("brokers");
+    }
+  }, []);
 
   return (
     <>
@@ -27,10 +36,15 @@ export default function SettingsPage() {
         <SettingsDetailScreen
           title={SECTION_META[section].title}
           eyebrow={SECTION_META[section].eyebrow}
-          onClose={() => setSection(null)}
+          onClose={() => {
+            setSection(null);
+            if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+          }}
         >
           {section === "data" ? (
             <TradeDataSettings />
+          ) : section === "brokers" ? (
+            <BrokerSettings />
           ) : section === "filters" ? (
             <PositionFilterSettings />
           ) : (

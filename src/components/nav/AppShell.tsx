@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Bell,
+  Landmark,
   LineChart,
   LogOut,
   PenLine,
@@ -25,6 +26,7 @@ import { UserScreensWorkspace } from "@/components/screens/UserScreensWorkspace"
 import { PnlOverview } from "@/components/nav/PnlOverview";
 import { APP_WORKSPACE_META } from "@/lib/appWorkspace";
 import { useTrades } from "@/hooks/useTrades";
+import { brokerPortfolioAvailable } from "@/hooks/useBrokerPortfolio";
 import { useAuth } from "@/hooks/useAuth";
 import { useWatchGroups } from "@/hooks/useWatchGroups";
 import { useNotifications } from "@/hooks/useNotifications";
@@ -32,13 +34,16 @@ import { summarize } from "@/lib/pnl";
 import { useScreenOption } from "@/hooks/useScreenOption";
 import { tradesInScope } from "@/lib/tradeScope";
 
-const NAV: { href: string; label: string; icon: LucideIcon }[] = [
+const ALL_NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/positions", label: "Positions", icon: Rows3 },
+  { href: "/brokers", label: "Brokers", icon: Landmark },
   { href: "/log", label: "Log trade", icon: PenLine },
   { href: "/performance", label: "Performance", icon: LineChart },
   { href: "/notifications", label: "Alerts", icon: Bell },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
+// Brokers needs the Supabase backend (it holds the SnapTrade keys and saves positions).
+const NAV = ALL_NAV.filter((item) => item.href !== "/brokers" || brokerPortfolioAvailable);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

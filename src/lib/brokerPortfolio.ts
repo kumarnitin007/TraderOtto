@@ -29,6 +29,8 @@ export type BrokerAccount = {
   lastSync: string | null;
   positions: BrokerPosition[];
   skipped: boolean;
+  /** Set by the server when this account's positions failed to load. */
+  error?: string;
 };
 
 export type BrokerPortfolio = { fetchedAt: string; accounts: BrokerAccount[] };

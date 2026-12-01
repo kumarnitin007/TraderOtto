@@ -29,7 +29,8 @@ export type TraderSettingsSection =
   | "risk"
   | "filters"
   | "timing"
-  | "data";
+  | "data"
+  | "brokers";
 
 export function NotificationSettings({
   section,

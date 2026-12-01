@@ -6,6 +6,7 @@ const FUNCTIONS: Record<string, string> = {
   "/api/books/search": "books-search",
   "/api/books/identify": "books-identify",
   "/api/books/discover": "books-discover",
+  "/api/broker": "broker-portfolio",
   "/api/notifications/deliver": "notifications-deliver",
   "/api/notifications/telegram": "notifications-telegram",
 };

@@ -1,7 +1,8 @@
 "use client";
 
-import { Bell, Clock3, EyeOff, ListFilter, ShieldAlert } from "lucide-react";
+import { Bell, Clock3, EyeOff, Link2, ListFilter, ShieldAlert } from "lucide-react";
 import { useScreenOption } from "@/hooks/useScreenOption";
+import { brokerPortfolioAvailable } from "@/hooks/useBrokerPortfolio";
 import { OttoPreferencesEntry } from "@/components/settings/OttoPreferences";
 import { DataTransferRow } from "@/components/settings/DataTransferPrimitives";
 import {
@@ -71,6 +72,17 @@ export function TraderSettingsScreen({
         />
         <div className="mx-3.5 border-t border-otto-divider" />
         <DataTransferRow detail="Robinhood CSV or journal" onClick={() => onOpen("data")} />
+        {brokerPortfolioAvailable && (
+          <>
+            <div className="mx-3.5 border-t border-otto-divider" />
+            <SettingsRow
+              icon={Link2}
+              label="Brokerage connections"
+              detail="Robinhood, Fidelity…"
+              onClick={() => onOpen("brokers")}
+            />
+          </>
+        )}
       </div>
 
       <p className="mt-6 text-center text-[12px] leading-relaxed text-otto-text-faint">
