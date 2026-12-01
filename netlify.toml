@@ -1,8 +1,2 @@
 [build]
   command = "npm run build"
-
-[build.environment]
-  # ALPACA_DATA_URL is a public Alpaca endpoint (https://data.alpaca.markets),
-  # not a credential. Omit it so the secrets scanner doesn't fail the build
-  # when the URL appears in docs and source.
-  SECRETS_SCAN_OMIT_KEYS = "ALPACA_DATA_URL"
