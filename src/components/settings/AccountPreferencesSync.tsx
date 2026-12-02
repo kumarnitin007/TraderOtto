@@ -14,7 +14,7 @@ import {
 import { BANKS_PREFERENCES_EVENT } from "@/lib/banksPreferences";
 import { BOOKS_PREFERENCES_EVENT } from "@/lib/booksPreferences";
 import { JOURNAL_PREFERENCES_EVENT } from "@/lib/journalPreferences";
-import { SCREEN_OPTIONS_EVENT } from "@/lib/screenCache";
+import { SCREEN_OPTIONS_EVENT, updateScreenOptions } from "@/lib/screenCache";
 import { readTradeImportHistory } from "@/lib/tradeImportHistory";
 import { getSupabaseClient } from "@/lib/supabase";
 
@@ -73,6 +73,8 @@ export function AccountPreferencesSync() {
           tradeImports: readTradeImportHistory(userId),
         });
         const missingWorkspace = !remote.workspace;
+        // A brand-new account must not inherit the broker account names of whoever used this device before.
+        if (missingWorkspace) updateScreenOptions({ brokerNicknames: {} });
         const missingImports = !remote.tradeImports && readTradeImportHistory(userId).length > 0;
         if (missingWorkspace || missingImports) {
           last = "";

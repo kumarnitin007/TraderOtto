@@ -118,10 +118,8 @@ export function parseWorkspacePreferences(value: unknown): WorkspacePreferences 
     screensTitle: Object.prototype.hasOwnProperty.call(raw, "screensTitle")
       ? screenHomeTitle(raw.screensTitle)
       : readScreenOptions().screensTitle,
-    // Accounts saved before this existed keep the names already on this device.
-    brokerNicknames: Object.prototype.hasOwnProperty.call(raw, "brokerNicknames")
-      ? normalizeBrokerNicknames(raw.brokerNicknames)
-      : readScreenOptions().brokerNicknames,
+    // Never fall back to this device's names: they belong to whoever used the device before.
+    brokerNicknames: normalizeBrokerNicknames(raw.brokerNicknames),
   };
 }
 

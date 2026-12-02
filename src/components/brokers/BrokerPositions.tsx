@@ -20,7 +20,7 @@ import {
 } from "@/lib/brokerGroups";
 import { journalGaps } from "@/lib/brokerReconcile";
 import { JournalGaps } from "@/components/brokers/JournalGaps";
-import { BrokerSidebar } from "@/components/brokers/BrokerSidebar";
+import { BrokerSidebar, ReviewCallout } from "@/components/brokers/BrokerSidebar";
 import {
   AccountRow,
   ExpirySection,
@@ -273,20 +273,22 @@ export function BrokerScreen({
           </div>
 
           {bannerParts.length > 0 && (
-            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-otto-amber/30 bg-otto-amber-soft px-3 py-2.5 desk:hidden">
-              <div className="text-[12.5px] font-semibold text-otto-amber">
-                {bannerParts.map((part, index) => (
-                  <div key={index}>{part}</div>
-                ))}
+            <ReviewCallout count={unjournaled.length || expiringSoon} className="mb-3 desk:hidden">
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-[12.5px] font-semibold text-otto-amber">
+                  {bannerParts.map((part, index) => (
+                    <div key={index}>{part}</div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => changeScope(expiringSoon > 0 ? "attention" : "unjournaled")}
+                  className="shrink-0 rounded-full bg-otto-text px-3.5 py-1.5 text-[12px] font-semibold text-otto-bg"
+                >
+                  Show in list
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => changeScope(expiringSoon > 0 ? "attention" : "unjournaled")}
-                className="shrink-0 rounded-full bg-otto-text px-3.5 py-1.5 text-[12px] font-semibold text-otto-bg"
-              >
-                Review
-              </button>
-            </div>
+            </ReviewCallout>
           )}
 
           {gaps.length > 0 && <JournalGaps gaps={gaps} savedAgo={timeAgo(data.fetchedAt)} />}

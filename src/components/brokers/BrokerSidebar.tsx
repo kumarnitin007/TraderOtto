@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useAccountName } from "@/hooks/useAccountName";
 import { fmtDate } from "@/lib/pnl";
 import {
@@ -95,11 +97,8 @@ export function BrokerSidebar({
       )}
 
       {unjournaled.length > 0 && (
-        <div className="rounded-2xl border border-otto-amber/30 bg-otto-amber-soft px-3.5 py-3">
-          <div className="text-[13px] font-bold text-otto-amber">
-            {unjournaled.length} {unjournaled.length === 1 ? "trade" : "trades"} not in journal
-          </div>
-          <p className="mt-1 text-[12px] leading-relaxed text-otto-text-dim">
+        <ReviewCallout count={unjournaled.length}>
+          <p className="text-[12px] leading-relaxed text-otto-text-dim">
             {names}
             {others > 0 && ` and ${others} more`} {unjournaled.length === 1 ? "is" : "are"} open at your broker but not
             logged.
@@ -109,10 +108,29 @@ export function BrokerSidebar({
             onClick={onReview}
             className="mt-2.5 rounded-full bg-otto-text px-4 py-2 text-[12.5px] font-semibold text-otto-bg"
           >
-            Review
+            Show in list
           </button>
-        </div>
+        </ReviewCallout>
       )}
     </aside>
+  );
+}
+
+/** Amber "not in journal" notice. Starts as two words ("Review 6"); a tap opens the detail. */
+export function ReviewCallout({ count, className, children }: { count: number; className?: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`rounded-2xl border border-otto-amber/30 bg-otto-amber-soft ${className ?? ""}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center justify-between gap-2 bg-transparent px-3 py-2 text-left text-[12.5px] font-semibold text-otto-amber"
+      >
+        Review {count}
+        <ChevronDown size={14} className={`shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && <div className="px-3 pb-3">{children}</div>}
+    </div>
   );
 }
