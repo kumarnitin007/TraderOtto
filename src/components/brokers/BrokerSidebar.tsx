@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ReviewCallout } from "@/components/brokers/ReviewCallout";
 import { useAccountName } from "@/hooks/useAccountName";
 import { fmtDate } from "@/lib/pnl";
 import {
@@ -113,24 +112,5 @@ export function BrokerSidebar({
         </ReviewCallout>
       )}
     </aside>
-  );
-}
-
-/** Amber "not in journal" notice. Starts as two words ("Review 6"); a tap opens the detail. */
-export function ReviewCallout({ count, className, children }: { count: number; className?: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className={`rounded-2xl border border-otto-amber/30 bg-otto-amber-soft ${className ?? ""}`}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center justify-between gap-2 bg-transparent px-3 py-2 text-left text-[12.5px] font-semibold text-otto-amber"
-      >
-        Review {count}
-        <ChevronDown size={14} className={`shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open && <div className="px-3 pb-3">{children}</div>}
-    </div>
   );
 }

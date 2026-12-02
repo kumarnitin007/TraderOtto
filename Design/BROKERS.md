@@ -30,6 +30,12 @@ browser code. Supabase is already the app's backend, so the Edge Function lives 
 - Filters: All, Options, Stocks, Needs attention (7 days or less to expiry, or at least 50% of max loss), Not in journal.
 - Desktop (`desk:` breakpoint) adds a right-hand panel: options by expiry, exposure by account, and a
   "not in journal" callout whose **Review** button filters the list. Phones show a summary banner instead.
+- **Tracked (star)**: each row has the same star as Positions, and a **Tracked** filter lists starred rows. A holding
+  already in the journal uses that trade's Tracked flag, so Positions and Brokers always agree. One that isn't in the
+  journal (and every stock) keeps its star in your account preferences (`brokerStars`). A ticker-row star stars or
+  unstars all of that ticker's holdings together.
+- **Collapsed notices**: both amber boxes start closed. **Review N** covers trades at your broker that aren't in the
+  journal; **Not at broker N** covers open journal trades the brokers don't hold (with the Close… flow inside).
 - **Account names**: Settings → Brokerage connections → Account names lets you give each account a short name
   (up to 24 characters). Blank keeps the fetched "Robinhood ·4230" label. Names are stored with your account
   preferences (`brokerNicknames`), so they follow you across devices.

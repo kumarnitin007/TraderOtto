@@ -1,19 +1,75 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import type { MouseEvent, ReactNode } from "react";
+import { ChevronDown, Star } from "lucide-react";
 import { fmtDate, fmtMoney, tickerAvatarColor } from "@/lib/pnl";
 import { useAccountName } from "@/hooks/useAccountName";
 import { strikesLabel, type BrokerPosition, type BrokerStructure } from "@/lib/brokerPortfolio";
 import {
   type AccountGroup,
   type ExpiryGroup,
+  type Holding,
   type StockHolding,
   type StructureHolding,
   type TickerGroup,
 } from "@/lib/brokerGroups";
 
 export type ValueMode = "total" | "gain";
+
+/** Stars or unstars these holdings together. */
+export type ToggleStar = (holdings: Holding[]) => void;
+
+const starTitle = (starred: boolean) => (starred ? "Tracked closely. Tap to untrack." : "Tap to track closely.");
+
+/** A star inside a clickable row: the row's click handler spots it through `data-star-toggle`. */
+function StarMark({ starred, label }: { starred: boolean; label: string }) {
+  return (
+    <span
+      data-star-toggle
+      role="img"
+      aria-label={`${label}: ${starred ? "tracked" : "not tracked"}`}
+      title={starTitle(starred)}
+      className="-mx-1 shrink-0 p-1"
+    >
+      <Star
+        size={15}
+        className={starred ? "text-otto-amber" : "text-otto-text-faint"}
+        fill={starred ? "currentColor" : "none"}
+      />
+    </span>
+  );
+}
+
+/** A star on a row that isn't itself a button. */
+function StarButton({ starred, label, onToggle }: { starred: boolean; label: string; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={starred}
+      aria-label={`Track ${label} closely`}
+      title={starTitle(starred)}
+      className="-mx-1 shrink-0 bg-transparent p-1"
+    >
+      <Star
+        size={15}
+        className={starred ? "text-otto-amber" : "text-otto-text-faint"}
+        fill={starred ? "currentColor" : "none"}
+      />
+    </button>
+  );
+}
+
+/** Click handler for a row button that holds a `StarMark`. */
+function rowClick(onStar: () => void, onRow: () => void) {
+  return (event: MouseEvent) => {
+    if ((event.target as HTMLElement).closest("[data-star-toggle]")) {
+      onStar();
+      return;
+    }
+    onRow();
+  };
+}
 
 export const signed = (n: number) => `${n >= 0 ? "+" : ""}${fmtMoney(n)}`;
 export const pnlColor = (n: number | null) =>
@@ -223,6 +279,7 @@ export function TickerRow({
   openStructure,
   onToggleStructure,
   onAddToJournal,
+  onToggleStar,
 }: {
   group: TickerGroup;
   mode: ValueMode;
@@ -231,12 +288,13 @@ export function TickerRow({
   openStructure: string | null;
   onToggleStructure: (id: string) => void;
   onAddToJournal: (holding: StructureHolding) => void;
+  onToggleStar: ToggleStar;
 }) {
   return (
     <div className="border-b border-otto-divider last:border-b-0">
       <button
         type="button"
-        onClick={onToggle}
+        onClick={rowClick(() => onToggleStar(group.holdings), onToggle)}
         aria-expanded={open}
         className="flex w-full items-center gap-2.5 bg-transparent px-3 py-[13px] text-left"
       >
@@ -261,6 +319,7 @@ export function TickerRow({
           </div>
         </div>
         <Values value={group.value} pnl={group.pnl} mode={mode} />
+        <StarMark starred={group.starred} label={group.ticker} />
         <ChevronDown
           size={15}
           className={`shrink-0 text-otto-text-faint transition-transform duration-150 ${open ? "rotate-180" : ""}`}
@@ -272,11 +331,12 @@ export function TickerRow({
           {group.holdings.map((holding, index) => (
             <div key={holding.id} className={index > 0 ? "border-t border-otto-divider" : undefined}>
               {holding.kind === "stock" ? (
-                <SubStockRow holding={holding} mode={mode} />
+                <SubStockRow holding={holding} mode={mode} onToggleStar={() => onToggleStar([holding])} />
               ) : (
                 <SubStructureRow
                   holding={holding}
                   mode={mode}
+                  onToggleStar={() => onToggleStar([holding])}
                   open={openStructure === holding.id}
                   onToggle={() => onToggleStructure(holding.id)}
                   onAddToJournal={() => onAddToJournal(holding)}
@@ -290,7 +350,15 @@ export function TickerRow({
   );
 }
 
-function SubStockRow({ holding, mode }: { holding: StockHolding; mode: ValueMode }) {
+function SubStockRow({
+  holding,
+  mode,
+  onToggleStar,
+}: {
+  holding: StockHolding;
+  mode: ValueMode;
+  onToggleStar: () => void;
+}) {
   const accountName = useAccountName();
   const { position } = holding;
   return (
@@ -304,6 +372,7 @@ function SubStockRow({ holding, mode }: { holding: StockHolding; mode: ValueMode
         </div>
       </div>
       <Values value={holding.value} pnl={position.pnl} mode={mode} />
+      <StarButton starred={holding.starred} label={`${position.symbol} in ${accountName(holding.account)}`} onToggle={onToggleStar} />
     </div>
   );
 }
@@ -314,18 +383,20 @@ function SubStructureRow({
   open,
   onToggle,
   onAddToJournal,
+  onToggleStar,
 }: {
   holding: StructureHolding;
   mode: ValueMode;
   open: boolean;
   onToggle: () => void;
   onAddToJournal: () => void;
+  onToggleStar: () => void;
 }) {
   const accountName = useAccountName();
   const s = holding.structure;
   return (
     <div>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
+      <button type="button" onClick={rowClick(onToggleStar, onToggle)} aria-expanded={open} className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
         <div className="min-w-0 flex-1 desk:flex desk:items-center desk:gap-4">
           <div className="truncate text-[12.5px] font-semibold desk:w-[150px] desk:shrink-0">
             {accountName(holding.account)}
@@ -335,6 +406,7 @@ function SubStructureRow({
           </div>
         </div>
         <Values value={holding.value} pnl={holding.pnl} mode={mode} />
+        <StarMark starred={holding.starred} label={`${s.ticker} ${s.label} in ${accountName(holding.account)}`} />
         <ChevronDown
           size={14}
           className={`shrink-0 text-otto-text-faint transition-transform duration-150 ${open ? "rotate-180" : ""}`}
@@ -356,6 +428,7 @@ export function StructureRow({
   open,
   onToggle,
   onAddToJournal,
+  onToggleStar,
 }: {
   holding: StructureHolding;
   mode: ValueMode;
@@ -363,12 +436,13 @@ export function StructureRow({
   open: boolean;
   onToggle: () => void;
   onAddToJournal: () => void;
+  onToggleStar: ToggleStar;
 }) {
   const accountName = useAccountName();
   const s = holding.structure;
   return (
     <div className="border-b border-otto-divider last:border-b-0">
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2.5 bg-transparent px-3 py-[13px] text-left">
+      <button type="button" onClick={rowClick(() => onToggleStar([holding]), onToggle)} aria-expanded={open} className="flex w-full items-center gap-2.5 bg-transparent px-3 py-[13px] text-left">
         <Avatar ticker={s.ticker} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -381,6 +455,7 @@ export function StructureRow({
           </div>
         </div>
         <Values value={holding.value} pnl={holding.pnl} mode={mode} />
+        <StarMark starred={holding.starred} label={`${s.ticker} ${s.label}`} />
         <ChevronDown
           size={15}
           className={`shrink-0 text-otto-text-faint transition-transform duration-150 ${open ? "rotate-180" : ""}`}
@@ -391,7 +466,17 @@ export function StructureRow({
   );
 }
 
-export function StockRow({ holding, mode, showAccount }: { holding: StockHolding; mode: ValueMode; showAccount: boolean }) {
+export function StockRow({
+  holding,
+  mode,
+  showAccount,
+  onToggleStar,
+}: {
+  holding: StockHolding;
+  mode: ValueMode;
+  showAccount: boolean;
+  onToggleStar: ToggleStar;
+}) {
   const accountName = useAccountName();
   const { position } = holding;
   const kind = position.kind === "stock" ? null : position.kind === "mutualfund" ? "fund" : position.kind;
@@ -410,6 +495,7 @@ export function StockRow({ holding, mode, showAccount }: { holding: StockHolding
         </div>
       </div>
       <Values value={holding.value} pnl={position.pnl} mode={mode} />
+      <StarButton starred={holding.starred} label={position.symbol} onToggle={() => onToggleStar([holding])} />
     </div>
   );
 }

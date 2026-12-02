@@ -15,12 +15,15 @@ import {
   groupByExpiry,
   groupByTicker,
   isUnjournaled,
+  type Holding,
   type HoldingScope,
   type StructureHolding,
 } from "@/lib/brokerGroups";
 import { journalGaps } from "@/lib/brokerReconcile";
+import { toggleHoldingStars } from "@/lib/brokerStars";
 import { JournalGaps } from "@/components/brokers/JournalGaps";
-import { BrokerSidebar, ReviewCallout } from "@/components/brokers/BrokerSidebar";
+import { BrokerSidebar } from "@/components/brokers/BrokerSidebar";
+import { ReviewCallout } from "@/components/brokers/ReviewCallout";
 import {
   AccountRow,
   ExpirySection,
@@ -41,6 +44,7 @@ const SCOPES: { id: HoldingScope; label: string }[] = [
   { id: "stocks", label: "Stocks" },
   { id: "attention", label: "Needs attention" },
   { id: "unjournaled", label: "Not in journal" },
+  { id: "tracked", label: "Tracked" },
 ];
 
 const GROUPS: { id: "ticker" | "account" | "expiry"; short: string; long: string }[] = [
@@ -79,22 +83,28 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
 }
 
 export function BrokerPositions() {
-  const { trades } = useTrades();
+  const { trades, setTradeTracked } = useTrades();
   const portfolio = useBrokerPortfolio();
-  return <BrokerScreen trades={trades} {...portfolio} />;
+  return <BrokerScreen trades={trades} setTradeTracked={setTradeTracked} {...portfolio} />;
 }
 
 /** The Brokers screen for a given portfolio; split from the data hooks so it can be rendered with sample data. */
 export function BrokerScreen({
   trades,
+  setTradeTracked,
   data,
   loaded,
   syncing,
   error,
   sync,
-}: ReturnType<typeof useBrokerPortfolio> & { trades: Trade[] }) {
+}: ReturnType<typeof useBrokerPortfolio> & {
+  trades: Trade[];
+  setTradeTracked: (id: string, tracked: boolean) => Promise<void>;
+}) {
   const router = useRouter();
   const accountName = useAccountName();
+  const [starIds, setStarIds] = useScreenOption("brokerStars");
+  const stars = useMemo(() => new Set(starIds), [starIds]);
   const [scope, setScope] = useState<HoldingScope>("all");
   const [group, setGroup] = useScreenOption("brokerGroup");
   const [valueMode, setValueMode] = useScreenOption("brokerValue");
@@ -115,7 +125,7 @@ export function BrokerScreen({
     [accounts, accountId]
   );
 
-  const holdings = useMemo(() => buildHoldings(selected, trades), [selected, trades]);
+  const holdings = useMemo(() => buildHoldings(selected, trades, new Date(), stars), [selected, trades, stars]);
   const visible = useMemo(() => filterHoldings(holdings, scope), [holdings, scope]);
   const unjournaled = useMemo(() => holdings.filter(isUnjournaled), [holdings]);
   const expirySummary = useMemo(() => groupByExpiry(holdings), [holdings]);
@@ -155,6 +165,12 @@ export function BrokerScreen({
     setOpenStructure(null);
   }
 
+  function toggleStar(targets: Holding[]) {
+    const change = toggleHoldingStars(targets, starIds);
+    setStarIds(change.stars);
+    for (const { id, tracked } of change.track) void setTradeTracked(id, tracked).catch(() => undefined);
+  }
+
   function addToJournal(holding: StructureHolding) {
     window.sessionStorage.setItem(
       AI_TRADE_DRAFT_KEY,
@@ -176,6 +192,7 @@ export function BrokerScreen({
         open={openStructure === holding.id}
         onToggle={() => toggleStructure(holding.id)}
         onAddToJournal={() => addToJournal(holding)}
+        onToggleStar={toggleStar}
       />
     );
   }
@@ -395,6 +412,7 @@ export function BrokerScreen({
                       openStructure={openStructure}
                       onToggleStructure={toggleStructure}
                       onAddToJournal={addToJournal}
+                      onToggleStar={toggleStar}
                     />
                   ))}
 
@@ -415,7 +433,13 @@ export function BrokerScreen({
                       )}
                       {accountGroup.structures.map(renderStructure)}
                       {accountGroup.stocks.map((holding) => (
-                        <StockRow key={holding.id} holding={holding} mode={valueMode} showAccount={false} />
+                        <StockRow
+                          key={holding.id}
+                          holding={holding}
+                          mode={valueMode}
+                          showAccount={false}
+                          onToggleStar={toggleStar}
+                        />
                       ))}
                     </AccountRow>
                   ))}

@@ -73,8 +73,8 @@ export function AccountPreferencesSync() {
           tradeImports: readTradeImportHistory(userId),
         });
         const missingWorkspace = !remote.workspace;
-        // A brand-new account must not inherit the broker account names of whoever used this device before.
-        if (missingWorkspace) updateScreenOptions({ brokerNicknames: {} });
+        // A brand-new account must not inherit the broker account names or stars of whoever used this device before.
+        if (missingWorkspace) updateScreenOptions({ brokerNicknames: {}, brokerStars: [] });
         const missingImports = !remote.tradeImports && readTradeImportHistory(userId).length > 0;
         if (missingWorkspace || missingImports) {
           last = "";

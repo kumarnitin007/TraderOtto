@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
+import { ReviewCallout } from "@/components/brokers/ReviewCallout";
 import { TradeRow } from "@/components/positions/TradeRow";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useTrades } from "@/hooks/useTrades";
@@ -20,7 +21,7 @@ function badgeText(gap: JournalGap): string {
  * route into the same close form the Positions screen uses.
  */
 export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: string }) {
-  const { closeTrade, deleteTrade } = useTrades();
+  const { closeTrade, deleteTrade, setTradeTracked } = useTrades();
   const { preferences } = useNotifications();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
@@ -38,11 +39,11 @@ export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: 
   }
 
   return (
-    <section className="mb-5 rounded-2xl border border-otto-amber/30 px-2.5 pb-1 pt-3">
-      <div className="px-1">
+    <ReviewCallout label="Not at broker" count={gaps.length} className="mb-3">
+      <div>
         <div className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-[0.4px] text-otto-amber">
           <AlertTriangle size={14} />
-          In your journal, not at your brokers · {gaps.length}
+          In your journal, not at your brokers
         </div>
         <p className="mt-1 text-[12px] leading-relaxed text-otto-text-dim">
           These open trades have no matching position in the sync saved {savedAgo}. They were most likely closed,
@@ -88,6 +89,7 @@ export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: 
                 onCancelClose={() => setClosingId(null)}
                 onConfirmClose={(payload) => confirmClose(trade.id, payload)}
                 onDelete={() => void remove(trade.id)}
+                onToggleTracked={() => void setTradeTracked(trade.id, !trade.tracked).catch(() => undefined)}
                 onTickerClick={() => undefined}
                 riskThresholds={preferences.positionRiskThresholds}
                 closeDefaults={
@@ -100,6 +102,6 @@ export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: 
           );
         })}
       </div>
-    </section>
+    </ReviewCallout>
   );
 }

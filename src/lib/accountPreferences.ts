@@ -12,6 +12,7 @@ import {
   type JournalPrefs,
 } from "@/lib/journalPreferences";
 import { normalizeBrokerNicknames, type BrokerNicknames } from "@/lib/brokerNames";
+import { normalizeBrokerStars } from "@/lib/brokerStars";
 import { readScreenOptions, screenHomeTitle, updateScreenOptions } from "@/lib/screenCache";
 import {
   readTradeImportHistory,
@@ -45,6 +46,7 @@ export type WorkspacePreferences = {
   banks: BanksPreferences;
   screensTitle: string;
   brokerNicknames: BrokerNicknames;
+  brokerStars: string[];
 };
 
 const THEME_COOKIE = "trader-otto-theme";
@@ -74,6 +76,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
     banks: readBanksPreferences(),
     screensTitle: screen.screensTitle,
     brokerNicknames: screen.brokerNicknames,
+    brokerStars: screen.brokerStars,
   };
 }
 
@@ -87,6 +90,7 @@ export function applyWorkspacePreferences(prefs: WorkspacePreferences) {
     lifeMilestoneWindow: prefs.lifeMilestoneWindow,
     screensTitle: prefs.screensTitle,
     brokerNicknames: prefs.brokerNicknames,
+    brokerStars: prefs.brokerStars,
   });
   writeBooksPreferences(prefs.books);
   writeJournalPreferences(prefs.journal);
@@ -120,6 +124,7 @@ export function parseWorkspacePreferences(value: unknown): WorkspacePreferences 
       : readScreenOptions().screensTitle,
     // Never fall back to this device's names: they belong to whoever used the device before.
     brokerNicknames: normalizeBrokerNicknames(raw.brokerNicknames),
+    brokerStars: normalizeBrokerStars(raw.brokerStars),
   };
 }
 

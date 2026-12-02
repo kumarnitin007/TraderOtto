@@ -20,6 +20,8 @@ type HoldingBase = {
   /** Market value now. Negative for options you sold (what it would cost to close). */
   value: number;
   pnl: number;
+  /** Starred here, or (for a journaled option trade) marked Tracked on Positions. */
+  starred: boolean;
 };
 
 export type StructureHolding = HoldingBase & {
@@ -38,7 +40,7 @@ export type StockHolding = HoldingBase & {
 
 export type Holding = StructureHolding | StockHolding;
 
-export type HoldingScope = "all" | "options" | "stocks" | "attention" | "unjournaled";
+export type HoldingScope = "all" | "options" | "stocks" | "attention" | "unjournaled" | "tracked";
 
 const CASH_SYMBOLS = new Set(["SPAXX", "FDRXX", "FZFXX", "FCASH", "VMFXX", "SWVXX", "SPRXX", "FDLXX", "QACDS"]);
 const SHARE_KINDS = new Set(["stock", "etf", "adr", "reit", "cef"]);
@@ -61,31 +63,40 @@ export function accountLabel(account: Pick<BrokerAccount, "broker" | "masked">):
   return `${account.broker} ${account.masked.replace("****", "·")}`.trim();
 }
 
-export function buildHoldings(accounts: BrokerAccount[], trades: Trade[], now = new Date()): Holding[] {
+export function buildHoldings(
+  accounts: BrokerAccount[],
+  trades: Trade[],
+  now = new Date(),
+  stars: ReadonlySet<string> = new Set()
+): Holding[] {
   const holdings: Holding[] = [];
   for (const account of accounts) {
     for (const structure of buildStructures(account, now)) {
+      const match = journalMatch(structure, trades);
       holdings.push({
         kind: "structure",
         id: structure.id,
         ticker: structure.ticker,
         account,
         structure,
-        match: journalMatch(structure, trades),
+        match,
         value: structure.marketValue,
         pnl: structure.pnl,
+        starred: stars.has(structure.id) || match?.tracked === true,
       });
     }
     for (const position of stockLines(account)) {
+      const id = `${account.id}|${position.symbol}`;
       holdings.push({
         kind: "stock",
-        id: `${account.id}|${position.symbol}`,
+        id,
         ticker: position.symbol,
         account,
         position,
         cash: isCashLike(position),
         value: position.marketValue ?? 0,
         pnl: position.pnl ?? 0,
+        starred: stars.has(id),
       });
     }
   }
@@ -106,6 +117,8 @@ export function filterHoldings(holdings: Holding[], scope: HoldingScope): Holdin
       return holdings.filter((h) => h.kind === "structure" && needsAttention(h.structure));
     case "unjournaled":
       return holdings.filter(isUnjournaled);
+    case "tracked":
+      return holdings.filter((h) => h.starred);
     default:
       return holdings;
   }
@@ -134,6 +147,8 @@ export type TickerGroup = {
   pnl: number;
   /** Has option structures and every one of them is already in the journal. */
   journaled: boolean;
+  /** At least one holding of this ticker is starred. */
+  starred: boolean;
   attention: boolean;
   /** Fewest days to expiry among structures that need attention (Infinity when none). */
   attentionDte: number;
@@ -173,6 +188,7 @@ export function groupByTicker(holdings: Holding[]): TickerGroup[] {
       value: sum(list.map((h) => h.value)),
       pnl: sum(list.map((h) => h.pnl)),
       journaled: strategies.length > 0 && strategies.every((h) => h.match),
+      starred: list.some((h) => h.starred),
       attention: urgent.length > 0,
       attentionDte: urgent.length ? Math.min(...urgent.map((h) => h.structure.dte)) : Infinity,
     };
