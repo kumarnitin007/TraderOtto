@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
+import { PasswordInput } from "@/components/auth/PasswordInput";
 import { useAuth } from "@/hooks/useAuth";
 
 type Step = "email" | "otp" | "signup" | "reset";
@@ -138,11 +139,11 @@ export function LoginScreen() {
             <label className="mb-1.5 block text-xs font-medium text-otto-text-dim">
               Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={setPassword}
               placeholder="••••••••"
+              autoComplete="current-password"
               className="mb-2"
             />
             <button
@@ -305,11 +306,11 @@ export function LoginScreen() {
             <label className="mb-1.5 block text-xs font-medium text-otto-text-dim">
               Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={setPassword}
               placeholder="At least 6 characters"
+              autoComplete="new-password"
               className="mb-5"
             />
             <button

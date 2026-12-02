@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Link2, Loader2, Plug, Unplug } from "lucide-react";
 import { BrokerApiError, brokerApi, type BrokerStatus } from "@/lib/brokerApi";
+import { BrokerAccountNames } from "@/components/settings/BrokerAccountNames";
 import { SettingsGroup, SettingsInfoRow } from "@/components/settings/SettingsPrimitives";
 
 /** Where SnapTrade sends the browser after the user finishes linking a brokerage. */
@@ -163,6 +164,8 @@ export function BrokerSettings() {
           )}
         </SettingsGroup>
       )}
+
+      {connected && <BrokerAccountNames />}
 
       {connected ? (
         <button type="button" onClick={() => void connect()} disabled={busy !== null} className={primaryButton}>

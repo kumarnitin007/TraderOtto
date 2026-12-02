@@ -40,6 +40,10 @@ type AuthContextValue = {
   verifyOtp: (email: string, token: string) => Promise<boolean>;
   signInWithOAuth: (provider: "google" | "apple") => Promise<boolean>;
   resetPassword: (email: string) => Promise<boolean>;
+  /** True after the user opened a password-reset email link and still has to choose a new password. */
+  recovering: boolean;
+  updatePassword: (password: string) => Promise<boolean>;
+  cancelRecovery: () => Promise<void>;
   skipLogin: () => void;
   signOut: () => Promise<void>;
 };
@@ -101,6 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [recovering, setRecovering] = useState(false);
   const configured = isSupabaseConfigured();
   const usingServiceRole = isServiceRoleKey();
 
@@ -124,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (_event === "PASSWORD_RECOVERY") setRecovering(true);
       if (session?.user) {
         if (
           _event === "SIGNED_IN" &&
@@ -298,6 +304,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
+  const updatePassword = useCallback(async (password: string) => {
+    const supabase = getSupabaseClient();
+    setError("");
+    if (!supabase) {
+      setError(missingConfigMessage());
+      return false;
+    }
+    const { error: updateError } = await supabase.auth.updateUser({ password });
+    if (updateError) {
+      setError(messageFrom(updateError));
+      return false;
+    }
+    setRecovering(false);
+    applyDefaultSection();
+    return true;
+  }, []);
+
+  const cancelRecovery = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    setError("");
+    setRecovering(false);
+    if (supabase) await supabase.auth.signOut();
+    setUser(null);
+  }, []);
+
   const skipLogin = useCallback(() => {
     setError("");
     applyDefaultSection();
@@ -326,6 +357,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifyOtp,
       signInWithOAuth,
       resetPassword,
+      recovering,
+      updatePassword,
+      cancelRecovery,
       skipLogin,
       signOut,
     }),
@@ -341,6 +375,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifyOtp,
       signInWithOAuth,
       resetPassword,
+      recovering,
+      updatePassword,
+      cancelRecovery,
       skipLogin,
       signOut,
     ]

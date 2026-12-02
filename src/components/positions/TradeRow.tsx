@@ -47,6 +47,7 @@ export function TradeRow({
   earningsDate = null,
   earningsTiming = null,
   sameTickerOpenTrades = 1,
+  closeDefaults,
 }: {
   t: Trade;
   open: boolean;
@@ -65,6 +66,8 @@ export function TradeRow({
   earningsDate?: string | null;
   earningsTiming?: string | null;
   sameTickerOpenTrades?: number;
+  /** Optional starting values for the close form (e.g. an expired trade: reason expired, $0, expiry date). */
+  closeDefaults?: { closeDate?: string; premiumClose?: string; closeReason?: CloseReason };
 }) {
   const router = useRouter();
   const pnl = tradePnl(t);
@@ -83,18 +86,22 @@ export function TradeRow({
   const assignmentCash = assignmentCapital(t);
   const earningsCross =
     t.status === "open" && crossesEarnings(t.expiry, earningsDate);
-  const [closeDate, setCloseDate] = useState(t.closeDate || todayISO());
+  const [closeDate, setCloseDate] = useState(
+    t.closeDate || closeDefaults?.closeDate || todayISO()
+  );
   const [stockPriceClose, setStockPriceClose] = useState(
     t.stockPriceClose != null ? String(t.stockPriceClose) : ""
   );
   const [premiumClose, setPremiumClose] = useState(
-    t.premiumClose != null ? String(t.premiumClose) : ""
+    t.premiumClose != null
+      ? String(t.premiumClose)
+      : (closeDefaults?.premiumClose ?? "")
   );
   const [commissionClose, setCommissionClose] = useState(
     String(t.commissionClose || "")
   );
   const [closeReason, setCloseReason] = useState<CloseReason>(
-    t.closeReason ?? "closed"
+    t.closeReason ?? closeDefaults?.closeReason ?? "closed"
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
 

@@ -11,6 +11,7 @@ import {
   writeJournalPreferences,
   type JournalPrefs,
 } from "@/lib/journalPreferences";
+import { normalizeBrokerNicknames, type BrokerNicknames } from "@/lib/brokerNames";
 import { readScreenOptions, screenHomeTitle, updateScreenOptions } from "@/lib/screenCache";
 import {
   readTradeImportHistory,
@@ -43,6 +44,7 @@ export type WorkspacePreferences = {
   journal: JournalPrefs;
   banks: BanksPreferences;
   screensTitle: string;
+  brokerNicknames: BrokerNicknames;
 };
 
 const THEME_COOKIE = "trader-otto-theme";
@@ -71,6 +73,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
     journal: readJournalPreferences(),
     banks: readBanksPreferences(),
     screensTitle: screen.screensTitle,
+    brokerNicknames: screen.brokerNicknames,
   };
 }
 
@@ -83,6 +86,7 @@ export function applyWorkspacePreferences(prefs: WorkspacePreferences) {
     booksOpenLibraryEnabled: prefs.booksOpenLibraryEnabled,
     lifeMilestoneWindow: prefs.lifeMilestoneWindow,
     screensTitle: prefs.screensTitle,
+    brokerNicknames: prefs.brokerNicknames,
   });
   writeBooksPreferences(prefs.books);
   writeJournalPreferences(prefs.journal);
@@ -114,6 +118,10 @@ export function parseWorkspacePreferences(value: unknown): WorkspacePreferences 
     screensTitle: Object.prototype.hasOwnProperty.call(raw, "screensTitle")
       ? screenHomeTitle(raw.screensTitle)
       : readScreenOptions().screensTitle,
+    // Accounts saved before this existed keep the names already on this device.
+    brokerNicknames: Object.prototype.hasOwnProperty.call(raw, "brokerNicknames")
+      ? normalizeBrokerNicknames(raw.brokerNicknames)
+      : readScreenOptions().brokerNicknames,
   };
 }
 

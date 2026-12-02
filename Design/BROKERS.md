@@ -23,7 +23,32 @@ browser code. Supabase is already the app's backend, so the Edge Function lives 
 - If one account fails to refresh, its previous positions are kept (not wiped) and a notice says so.
 - Lists option structures (verticals, condors, singles) with legs, max profit/loss and % captured, plus stocks;
   flags trades not yet in the journal and can pre-fill the Log form.
+- **By ticker / By account / By expiry** switch. By ticker (default) combines each ticker across accounts into
+  one row (shares, avg cost, strategy chips) that expands into per-account sub-rows; attention items sort first.
+- **Total $ / Gain-loss** toggle chooses which value is shown large on each row (the other sits beneath it).
+  Total $ is market value, so options you sold are negative (what it would cost to close).
+- Filters: All, Options, Stocks, Needs attention (7 days or less to expiry, or at least 50% of max loss), Not in journal.
+- Desktop (`desk:` breakpoint) adds a right-hand panel: options by expiry, exposure by account, and a
+  "not in journal" callout whose **Review** button filters the list. Phones show a summary banner instead.
+- **Account names**: Settings → Brokerage connections → Account names lets you give each account a short name
+  (up to 24 characters). Blank keeps the fetched "Robinhood ·4230" label. Names are stored with your account
+  preferences (`brokerNicknames`), so they follow you across devices.
+- Pure grouping/sorting logic lives in `src/lib/brokerGroups.ts` (tested).
 - The Positions/Trades screens are untouched.
+
+### Journal trades the brokers don't hold
+
+The reverse check: open journal trades with no matching position in the saved sync appear in an amber
+**In your journal, not at your brokers** section at the top, each with an indicator and a **Close…** button that
+opens the same close form as Positions (`TradeRow`).
+
+- Matching is per option leg (underlying, expiry, call/put, strike, long/short) summed across all linked accounts,
+  so every strategy works, including strangles and covered calls. A broker position can only back one journal trade.
+- **Not at your brokers**: no leg found. **Brokers hold N of M contracts** / **Only some legs**: partly closed there.
+- If the expiry has passed the form opens pre-filled as *Expired*, $0, dated the expiry day.
+- The check is paused if any account failed to refresh, since its positions would be out of date.
+- The journal has no account field, so a trade held at a broker that isn't linked will also show here. Sync first,
+  then close only what you know is gone.
 
 ## One-time setup
 
