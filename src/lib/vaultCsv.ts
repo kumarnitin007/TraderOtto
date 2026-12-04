@@ -1,5 +1,12 @@
 import { kindGroups, kindMeta, tagPalette } from "@/lib/vaultItemTypes";
-import type { VaultItem, VaultKind, VaultTag } from "@/lib/vaultRepository";
+import { saveBlob } from "@/lib/saveFile";
+import {
+  VAULT_BARCODE_FORMATS,
+  type VaultBarcodeFormat,
+  type VaultItem,
+  type VaultKind,
+  type VaultTag,
+} from "@/lib/vaultRepository";
 
 export const VAULT_CSV_HEADERS = [
   "id",
@@ -12,6 +19,8 @@ export const VAULT_CSV_HEADERS = [
   "tags",
   "favorite",
   "barcode_enabled",
+  "barcode_format",
+  "barcode_field",
   "color",
   "created_at",
   "updated_at",
@@ -32,6 +41,8 @@ type CanonicalField =
   | "tags"
   | "favorite"
   | "barcodeEnabled"
+  | "barcodeFormat"
+  | "barcodeField"
   | "color"
   | "createdAt"
   | "updatedAt"
@@ -58,6 +69,10 @@ const HEADER_ALIASES: Record<string, CanonicalField> = {
   barcode_enabled: "barcodeEnabled",
   barcodeenabled: "barcodeEnabled",
   "barcode enabled": "barcodeEnabled",
+  barcode_format: "barcodeFormat",
+  barcodeformat: "barcodeFormat",
+  barcode_field: "barcodeField",
+  barcodefield: "barcodeField",
   colour: "color",
   color: "color",
   created: "createdAt",
@@ -91,6 +106,8 @@ const FIELD_LABELS: Record<string, string> = {
   tags: "Tags",
   favorite: "Favorite",
   barcodeEnabled: "Barcode enabled",
+  barcodeFormat: "Barcode format",
+  barcodeField: "Barcode field",
   color: "Color",
   createdAt: "Created",
   updatedAt: "Updated",
@@ -412,6 +429,8 @@ export function vaultItemsToCsv(items: VaultItem[], tags: VaultTag[]): string {
       tagCell,
       item.favorite ? "true" : "false",
       item.barcodeEnabled ? "true" : "false",
+      item.barcodeFormat ?? "",
+      item.barcodeField ?? "",
       item.color,
       item.createdAt ?? "",
       item.updatedAt,
@@ -425,14 +444,13 @@ export function vaultItemsToCsv(items: VaultItem[], tags: VaultTag[]): string {
   return lines.join("\r\n");
 }
 
+/** The CSV as a file. The byte-order mark makes Excel read it as UTF-8. */
+export function vaultCsvBlob(csv: string): Blob {
+  return new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+}
+
 export function downloadVaultCsv(filename: string, csv: string): void {
-  const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  saveBlob(filename, vaultCsvBlob(csv));
 }
 
 function isTraderJournalCsv(normalizedHeaders: string[]): boolean {
@@ -537,6 +555,8 @@ function computeChangedFields(before: VaultItem | undefined, after: VaultItem): 
     "website",
     "note",
     "favorite",
+    "barcodeFormat",
+    "barcodeField",
     "color",
     "createdAt",
     "updatedAt",
@@ -548,6 +568,10 @@ function computeChangedFields(before: VaultItem | undefined, after: VaultItem): 
     if (prev !== next) {
       changed.push(FIELD_LABELS[field] ?? field);
     }
+  }
+  // Older saved items may not have the flag at all, which means off.
+  if (Boolean(before.barcodeEnabled) !== Boolean(after.barcodeEnabled)) {
+    changed.push(FIELD_LABELS.barcodeEnabled!);
   }
   if (!tagsEqual(before.tags, after.tags)) {
     changed.push(FIELD_LABELS.tags!);
@@ -740,6 +764,20 @@ export function parseVaultCsv(
 
     const favoriteParsed = parseBoolean(record.favorite);
     const barcodeEnabledParsed = parseBoolean(record.barcodeEnabled);
+    // A blank or unknown cell keeps what the matched item already has; a valid one replaces it.
+    const csvBarcodeFormat = (record.barcodeFormat ?? "").trim().toUpperCase();
+    const barcodeFormat = (VAULT_BARCODE_FORMATS as readonly string[]).includes(csvBarcodeFormat)
+      ? (csvBarcodeFormat as VaultBarcodeFormat)
+      : existing?.barcodeFormat;
+    if (csvBarcodeFormat && !(VAULT_BARCODE_FORMATS as readonly string[]).includes(csvBarcodeFormat)) {
+      issues.push({
+        row: rowNumber,
+        field: "barcode_format",
+        message: `Unknown barcode format "${record.barcodeFormat?.trim()}"; ignored.`,
+        severity: "warning",
+      });
+    }
+    const barcodeField = optionalString(record.barcodeField) ?? existing?.barcodeField;
     if (record.favorite?.trim() && favoriteParsed === undefined) {
       issues.push({
         row: rowNumber,
@@ -790,8 +828,8 @@ export function parseVaultCsv(
       barcodeEnabled: columnMap.includes("barcodeEnabled")
         ? barcodeEnabledParsed ?? false
         : existing?.barcodeEnabled ?? false,
-      ...(existing?.barcodeFormat ? { barcodeFormat: existing.barcodeFormat } : {}),
-      ...(existing?.barcodeField ? { barcodeField: existing.barcodeField } : {}),
+      ...(barcodeFormat ? { barcodeFormat } : {}),
+      ...(barcodeField ? { barcodeField } : {}),
       ...(existing?.sharedFrom ? { sharedFrom: existing.sharedFrom } : {}),
       color,
       createdAt: columnMap.includes("createdAt")

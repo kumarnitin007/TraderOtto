@@ -1,11 +1,12 @@
 "use client";
 
-import { ChangeEvent, useMemo, useRef, useState } from "react";
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Download,
   FileUp,
   Lock,
+  Share2,
   Upload,
 } from "lucide-react";
 import { SettingsDetailScreen } from "@/components/settings/SettingsPrimitives";
@@ -16,11 +17,13 @@ import {
   DataTransferNotice,
 } from "@/components/settings/DataTransferPrimitives";
 import { sortVaultTags } from "@/lib/vaultTagSort";
+import { saveBlob, canShareFiles, shareFile } from "@/lib/saveFile";
 import {
   downloadVaultCsv,
   exportFilename,
   filterItemsForExport,
   parseVaultCsv,
+  vaultCsvBlob,
   vaultItemsToCsv,
   vaultKindOptions,
   type VaultCsvImportPreview,
@@ -29,7 +32,7 @@ import {
 } from "@/lib/vaultCsv";
 import {
   decryptVaultExport,
-  downloadEncryptedVaultExport,
+  encryptedVaultExportBlob,
   encryptVaultExport,
   ENCRYPTED_EXPORT_EXTENSION,
   isEncryptedVaultExport,
@@ -52,9 +55,13 @@ export function VaultDataTransfer({
   onVerifyPassword: (password: string) => Promise<boolean>;
 }) {
   const [protectExport, setProtectExport] = useState(false);
+  const [protectedFormat, setProtectedFormat] = useState<"encrypted" | "csv">("encrypted");
   const [exportPassword, setExportPassword] = useState("");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState("");
+  // Checked after mount: the share sheet only exists in the browser, not during static rendering.
+  const [canShare, setCanShare] = useState(false);
+  useEffect(() => setCanShare(canShareFiles()), []);
   const [encryptedFileText, setEncryptedFileText] = useState<string | null>(null);
   const [importPassword, setImportPassword] = useState("");
   const [decrypting, setDecrypting] = useState(false);
@@ -94,35 +101,56 @@ export function VaultDataTransfer({
     [preview]
   );
 
-  async function handleExport() {
+  /**
+   * Builds the export and either downloads it or opens the share sheet (so the user can pick Drive,
+   * Dropbox, Files and so on). Both go through the same password and format checks.
+   */
+  async function handleExport(delivery: "download" | "share") {
     const subset = filterItemsForExport(items, exportScope);
     const csv = vaultItemsToCsv(subset, tags);
-
-    if (!protectExport) {
-      const confirmed = window.confirm(
+    const confirmReadable = () =>
+      window.confirm(
         "This CSV will contain readable passwords and secrets. Store it securely and delete it when finished. Continue?"
       );
-      if (!confirmed) return;
-      downloadVaultCsv(exportFilename(exportScope), csv);
-      return;
-    }
 
-    if (!exportPassword) {
-      setExportError("Enter your vault master password.");
-      return;
-    }
+    /** Returns false when the user dismissed the share sheet, so nothing was sent. */
+    const deliver = async (filename: string, blob: Blob): Promise<boolean> => {
+      if (delivery === "download") {
+        saveBlob(filename, blob);
+        return true;
+      }
+      return (await shareFile(filename, blob)) === "shared";
+    };
+
     setExportBusy(true);
     setExportError("");
     try {
+      if (!protectExport) {
+        if (!confirmReadable()) return;
+        await deliver(exportFilename(exportScope), vaultCsvBlob(csv));
+        return;
+      }
+
+      if (!exportPassword) {
+        setExportError("Enter your vault master password.");
+        return;
+      }
       if (!(await onVerifyPassword(exportPassword))) {
         setExportError("Incorrect master password.");
         return;
       }
-      const encrypted = await encryptVaultExport(csv, exportPassword);
-      downloadEncryptedVaultExport(
-        exportFilename(exportScope, ENCRYPTED_EXPORT_EXTENSION),
-        encrypted
-      );
+      if (protectedFormat === "csv") {
+        // The password only proves it is you; the file itself is a normal, readable CSV.
+        if (!confirmReadable()) return;
+        if (!(await deliver(exportFilename(exportScope), vaultCsvBlob(csv)))) return;
+      } else {
+        const encrypted = await encryptVaultExport(csv, exportPassword);
+        const sent = await deliver(
+          exportFilename(exportScope, ENCRYPTED_EXPORT_EXTENSION),
+          encryptedVaultExportBlob(encrypted)
+        );
+        if (!sent) return;
+      }
       setExportPassword("");
     } catch (cause) {
       setExportError(
@@ -222,15 +250,15 @@ export function VaultDataTransfer({
           password-protected export.
         </p>
         <DataTransferNotice tone="warning">
-          Plain CSV exports are plaintext and include readable secrets. Optionally, protect an
-          export with your master password to encrypt it. A protected export cannot be opened
-          without that password, so keep it safe.
+          CSV exports are plaintext and include readable secrets. For a file that is safe to store
+          or send, choose the encrypted file; it cannot be opened without your master password, so
+          keep that safe.
         </DataTransferNotice>
 
         <DataTransferCard
           icon={Download}
           title="Export vault"
-          description="Choose all items, one category, or one tag. Download a readable CSV, or optionally protect the file with your master password."
+          description="Choose all items, one category, or one tag. Download a readable CSV, or an encrypted file that needs your master password."
           className="mt-3"
         >
           <fieldset className="space-y-2">
@@ -332,14 +360,34 @@ export function VaultDataTransfer({
             <span>
               <span className="flex items-center gap-1.5 text-[14px] font-medium">
                 <Lock size={14} />
-                Protect with master password (optional)
+                Ask for master password (optional)
               </span>
               <span className="mt-0.5 block text-[11.5px] leading-relaxed text-otto-text-faint">
-                Encrypts the file on this device (AES-256-GCM, Argon2id). Importing it later asks
-                for the same master password.
+                Re-checks your master password before the file is made. You then choose an encrypted
+                file or a readable CSV.
               </span>
             </span>
           </label>
+
+          {protectExport && (
+            <fieldset className="mt-3 space-y-2">
+              <legend className="sr-only">File type</legend>
+              <ScopeOption
+                name="export-format"
+                checked={protectedFormat === "encrypted"}
+                onChange={() => setProtectedFormat("encrypted")}
+                label="Encrypted file (.ottovault)"
+                detail="AES-256, needs the password"
+              />
+              <ScopeOption
+                name="export-format"
+                checked={protectedFormat === "csv"}
+                onChange={() => setProtectedFormat("csv")}
+                label="Readable CSV"
+                detail="Opens in Excel, not encrypted"
+              />
+            </fieldset>
+          )}
 
           {protectExport && (
             <label className="mt-3 block">
@@ -364,18 +412,30 @@ export function VaultDataTransfer({
             <p className="mt-2 text-[12px] font-medium text-otto-red">{exportError}</p>
           )}
 
-          <div className="mt-4">
-          <DataTransferButton
-            onClick={() => void handleExport()}
-            disabled={exportCount === 0 || exportBusy}
-          >
-            {protectExport ? <Lock size={14} /> : <Download size={14} />}
-            {exportBusy
-              ? "Encrypting…"
-              : protectExport
-                ? `Download protected file (${exportCount})`
-                : `Download CSV (${exportCount})`}
-          </DataTransferButton>
+          <div className="mt-4 space-y-2">
+            <DataTransferButton
+              onClick={() => void handleExport("download")}
+              disabled={exportCount === 0 || exportBusy}
+            >
+              {protectExport ? <Lock size={14} /> : <Download size={14} />}
+              {exportBusy
+                ? protectedFormat === "csv"
+                  ? "Checking password…"
+                  : "Encrypting…"
+                : protectExport && protectedFormat === "encrypted"
+                  ? `Download protected file (${exportCount})`
+                  : `Download CSV (${exportCount})`}
+            </DataTransferButton>
+            {canShare && (
+              <DataTransferButton
+                variant="secondary"
+                onClick={() => void handleExport("share")}
+                disabled={exportCount === 0 || exportBusy}
+              >
+                <Share2 size={14} />
+                Share file… (Drive, Dropbox, Files)
+              </DataTransferButton>
+            )}
           </div>
         </DataTransferCard>
 
@@ -547,17 +607,19 @@ function ScopeOption({
   onChange,
   label,
   detail,
+  name = "export-scope",
 }: {
   checked: boolean;
   onChange: () => void;
   label: string;
   detail: string;
+  name?: string;
 }) {
   return (
     <label className="flex cursor-pointer items-center gap-3 rounded-xl bg-otto-bg px-3 py-2.5">
       <input
         type="radio"
-        name="export-scope"
+        name={name}
         checked={checked}
         onChange={onChange}
         className="h-4 w-4 accent-otto-green"

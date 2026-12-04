@@ -143,7 +143,7 @@ export function BrokerScreen({
 }: Omit<ReturnType<typeof useBrokerPortfolio>, "nextSyncAt"> & {
   trades: Trade[];
   setTradeTracked: (id: string, tracked: boolean) => Promise<void>;
-  /** Epoch ms before which Sync now stays disabled. */
+  /** Epoch ms before which Fetch trades stays disabled. */
   nextSyncAt?: number;
   prices?: BrokerPrices;
 }) {
@@ -316,13 +316,13 @@ export function BrokerScreen({
             <h1 className="text-[22px] font-extrabold tracking-[-0.4px] desk:text-[26px]">Brokers</h1>
             <p className="text-[12px] text-otto-text-dim desk:text-[12.5px]">
               {data
-                ? `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"} · synced ${timeAgo(data.fetchedAt)}`
+                ? `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"} · fetched ${timeAgo(data.fetchedAt)}`
                 : "Positions from Robinhood, Fidelity and more"}
               {data && <span className="hidden desk:inline"> · read-only</span>}
             </p>
             {data && (
               <p className="text-[11px] text-otto-text-faint">
-                Stocks {stockPricesAsOf ? asOfText(stockPricesAsOf) : "at sync"} · options {asOfText(data.fetchedAt)}
+                Stocks {stockPricesAsOf ? asOfText(stockPricesAsOf) : "at fetch"} · options {asOfText(data.fetchedAt)}
                 {anyStale && <span className="font-semibold text-otto-amber"> · some stale</span>}
               </p>
             )}
@@ -339,7 +339,7 @@ export function BrokerScreen({
             className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-otto-text px-4 text-[12.5px] font-semibold text-otto-bg disabled:opacity-60"
           >
             <RefreshCw size={14} className={syncing ? "animate-spin" : ""} />
-            {syncing ? "Syncing…" : syncLocked ? `Sync in ${formatCountdown(syncWaitMs)}` : "Sync now"}
+            {syncing ? "Fetching…" : syncLocked ? `Fetch in ${formatCountdown(syncWaitMs)}` : "Fetch trades"}
           </button>
         </div>
 
@@ -347,7 +347,7 @@ export function BrokerScreen({
           <div className="mb-3 rounded-xl border border-otto-amber/30 bg-otto-amber-soft px-3 py-2.5 text-xs text-otto-amber">
             <div className="flex items-center gap-1.5 font-semibold">
               <Link2 size={13} />
-              {needsSetup ? "Connect your brokerage" : data ? "Couldn't sync" : "Couldn't load broker positions"}
+              {needsSetup ? "Connect your brokerage" : data ? "Couldn't fetch trades" : "Couldn't load broker positions"}
             </div>
             <p className="mt-1 text-otto-text-dim">
               {needsSetup
@@ -368,7 +368,7 @@ export function BrokerScreen({
         {failedAccounts.length > 0 && (
           <div className="mb-3 rounded-xl border border-otto-amber/30 bg-otto-amber-soft px-3 py-2 text-xs text-otto-amber">
             Couldn&apos;t refresh {failedAccounts.map(accountName).join(", ")}, so its last saved positions are shown. Tap
-            Sync now to retry.
+            Fetch trades to retry.
           </div>
         )}
 
@@ -378,7 +378,7 @@ export function BrokerScreen({
           <div className="rounded-2xl bg-otto-surface px-4 py-8 text-center">
             <p className="text-[15px] font-bold">No positions saved yet</p>
             <p className="mx-auto mt-1 max-w-[320px] text-[13px] leading-relaxed text-otto-text-dim">
-              Tap Sync now to fetch your current positions from your brokers. They&apos;re saved, so this screen opens with
+              Tap Fetch trades to pull your current positions from your brokers. They&apos;re saved, so this screen opens with
               them next time.
             </p>
           </div>
@@ -611,9 +611,9 @@ export function BrokerScreen({
 
                 <p className="mt-3 px-1 text-[11px] leading-relaxed text-otto-text-faint">
                   Read-only from your brokers via SnapTrade. Positions, quantities, average cost and option marks come
-                  from the last sync ({new Date(data.fetchedAt).toLocaleString()}); Sync now is available every 10
+                  from the last fetch ({new Date(data.fetchedAt).toLocaleString()}); Fetch trades is available every 10
                   minutes. Stock prices update live from Alpaca between syncs, so a stock can differ from what the broker
-                  last showed. Option values only change when you sync. Options you sold show what it would cost to
+                  last showed. Option values only change when you fetch trades. Options you sold show what it would cost to
                   close them.
                 </p>
               </div>

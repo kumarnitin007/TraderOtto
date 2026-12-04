@@ -7,6 +7,7 @@ import {
   encryptBytes,
   type Argon2Params,
 } from "@/lib/vault/crypto";
+import { saveBlob } from "@/lib/saveFile";
 import {
   base64Decode,
   base64Encode,
@@ -129,12 +130,11 @@ export async function decryptVaultExport(
   }
 }
 
+/** The encrypted envelope as a file. */
+export function encryptedVaultExportBlob(contents: string): Blob {
+  return new Blob([contents], { type: "application/json;charset=utf-8" });
+}
+
 export function downloadEncryptedVaultExport(filename: string, contents: string): void {
-  const blob = new Blob([contents], { type: "application/json;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  saveBlob(filename, encryptedVaultExportBlob(contents));
 }

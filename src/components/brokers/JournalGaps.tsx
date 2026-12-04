@@ -45,8 +45,8 @@ export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: 
           In your journal, not at your brokers
         </div>
         <p className="mt-1 text-[12px] leading-relaxed text-otto-text-dim">
-          These open trades have no matching position in the sync saved {savedAgo}. They were most likely closed,
-          expired or assigned at the broker. Tap Sync now first, then close them here. Trades held at a broker you
+          These open trades have no matching position in the last fetch saved {savedAgo}. They were most likely closed,
+          expired or assigned at the broker. Tap Fetch trades first, then close them here. Trades held at a broker you
           haven&apos;t linked will also appear.
         </p>
       </div>

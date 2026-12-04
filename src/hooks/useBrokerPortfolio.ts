@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BrokerApiError, brokerApi } from "@/lib/brokerApi";
 import type { BrokerPortfolio } from "@/lib/brokerPortfolio";
 import { nextSyncAtMs } from "@/lib/brokerSync";
@@ -33,8 +33,8 @@ async function readSaved(): Promise<BrokerPortfolio | null> {
 }
 
 /**
- * Brokerage positions: opens instantly from the copy saved in the database, and `sync()` fetches
- * fresh data from the brokers on demand (and saves it for next time).
+ * Brokerage positions: opens instantly from the copy saved in the database. Nothing is pulled from
+ * the brokers automatically; `sync()` runs only when the user taps Sync (and saves the result).
  */
 export function useBrokerPortfolio() {
   const [data, setData] = useState<BrokerPortfolio | null>(null);
@@ -82,14 +82,6 @@ export function useBrokerPortfolio() {
       setSyncing(false);
     }
   }, []);
-
-  // Open the screen on the saved copy, then refresh it once if it is older than the 10-minute minimum.
-  const autoSynced = useRef(false);
-  useEffect(() => {
-    if (!loaded || !data || autoSynced.current) return;
-    autoSynced.current = true;
-    if (Date.now() >= nextSyncAtMs(data)) void sync();
-  }, [loaded, data, sync]);
 
   const nextSyncAt = Math.max(nextSyncAtMs(data), blockedUntil);
 

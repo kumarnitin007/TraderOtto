@@ -1,8 +1,9 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { rememberTraderPath } from "@/lib/traderRoute";
 import {
   Bell,
   Landmark,
@@ -53,6 +54,7 @@ const MOBILE_NAV_CENTER = Math.ceil(MOBILE_NAV.length / 2);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { trades, error: tradeError, readonly } = useTrades();
   const { error: groupError } = useWatchGroups();
   const { user, signOut } = useAuth();
@@ -62,6 +64,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { winRate } = summarize(tradesInScope(trades, tradeScope));
   const product = APP_WORKSPACE_META[workspace];
   const trading = workspace === "trader";
+
+  // Keep the address bar honest: Trader pages have their own paths, other workspaces rest on "/".
+  useEffect(() => {
+    if (trading) rememberTraderPath(pathname);
+    else if (pathname !== "/") router.replace("/");
+  }, [trading, pathname, router]);
 
   return (
     <div className="min-h-screen bg-otto-bg text-otto-text">
