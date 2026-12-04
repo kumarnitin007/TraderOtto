@@ -17,7 +17,14 @@ import { useMarketSession } from "@/hooks/useMarketSession";
 import { useTrades } from "@/hooks/useTrades";
 import { useWatchGroups } from "@/hooks/useWatchGroups";
 
-type LiveQuote = { price: number; dir: -1 | 0 | 1 };
+type LiveQuote = {
+  price: number;
+  dir: -1 | 0 | 1;
+  /** When the price traded, as reported by the quote source. */
+  ts?: string;
+  /** True when the server could only return an older cached price. */
+  stale?: boolean;
+};
 type OptionMark = {
   mark: number;
   ts?: string;
@@ -37,6 +44,11 @@ type LiveMarketValue = {
   dataSource: "live" | "cache" | null;
   refreshing: boolean;
   refreshNow: () => Promise<void>;
+  /**
+   * Adds tickers (for example brokerage holdings) to the one shared quote poll. Pass an empty list to remove
+   * them. This never starts a second poller; it only widens the symbol list of the existing one.
+   */
+  trackSymbols: (owner: string, tickers: string[]) => void;
 };
 
 function laterIso(current: string | null, next?: string | null) {
@@ -80,6 +92,18 @@ export function LiveMarketProvider({ children }: { children: ReactNode }) {
   const quotesRef = useRef(quotes);
   quotesRef.current = quotes;
 
+  const [extraSymbols, setExtraSymbols] = useState<Record<string, string>>({});
+  const trackSymbols = useCallback((owner: string, tickers: string[]) => {
+    const key = Array.from(new Set(tickers.map((ticker) => ticker.toUpperCase()))).sort().join(",");
+    setExtraSymbols((current) => {
+      if ((current[owner] ?? "") === key) return current;
+      const next = { ...current };
+      if (key) next[owner] = key;
+      else delete next[owner];
+      return next;
+    });
+  }, []);
+
   const symbols = useMemo(() => {
     const set = new Set<string>();
     for (const trade of trades) {
@@ -88,8 +112,11 @@ export function LiveMarketProvider({ children }: { children: ReactNode }) {
     for (const group of groups) {
       for (const tracker of group.trackers) set.add(tracker.ticker.toUpperCase());
     }
+    for (const list of Object.values(extraSymbols)) {
+      for (const ticker of list.split(",")) if (ticker) set.add(ticker);
+    }
     return Array.from(set).sort();
-  }, [trades, groups]);
+  }, [trades, groups, extraSymbols]);
 
   const optionJobs = useMemo(
     () =>
@@ -125,7 +152,7 @@ export function LiveMarketProvider({ children }: { children: ReactNode }) {
     );
     if (!response.ok || signal?.aborted) return;
     const data = (await response.json()) as {
-      quotes?: Record<string, { price?: number; ts?: string }>;
+      quotes?: Record<string, { price?: number; ts?: string; stale?: boolean }>;
       source?: string;
       fetchedAt?: string;
       savedAt?: string | null;
@@ -136,6 +163,8 @@ export function LiveMarketProvider({ children }: { children: ReactNode }) {
       const prevPrice = quotesRef.current[symbol]?.price;
       updates[symbol] = {
         price: quote.price,
+        ts: quote.ts,
+        stale: quote.stale,
         dir: prevPrice == null ? 0 : quote.price >= prevPrice ? 1 : -1,
       };
     }
@@ -270,8 +299,9 @@ export function LiveMarketProvider({ children }: { children: ReactNode }) {
       dataSource,
       refreshing,
       refreshNow,
+      trackSymbols,
     }),
-    [quotes, marks, lastQuoteAt, lastMarkAt, snapshotAt, savedAt, dataSource, refreshing, refreshNow]
+    [quotes, marks, lastQuoteAt, lastMarkAt, snapshotAt, savedAt, dataSource, refreshing, refreshNow, trackSymbols]
   );
 
   return <LiveMarketContext.Provider value={value}>{children}</LiveMarketContext.Provider>;

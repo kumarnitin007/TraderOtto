@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BrokerApiError, brokerApi } from "@/lib/brokerApi";
 import type { BrokerPortfolio } from "@/lib/brokerPortfolio";
+import { nextSyncAtMs } from "@/lib/brokerSync";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
 /** The Brokers screen needs the Supabase backend; the Edge Function holds the SnapTrade keys. */
@@ -40,6 +41,8 @@ export function useBrokerPortfolio() {
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<BrokerPortfolioError | null>(null);
+  /** After a 429 from SnapTrade, no pull before this time (epoch ms). */
+  const [blockedUntil, setBlockedUntil] = useState(0);
 
   const toError = (e: unknown): BrokerPortfolioError =>
     e instanceof BrokerApiError
@@ -72,10 +75,23 @@ export function useBrokerPortfolio() {
     } catch (e) {
       // Keep showing the saved positions; the error appears as a banner above them.
       setError(toError(e));
+      if (e instanceof BrokerApiError && e.code === "rate_limited") {
+        setBlockedUntil(Date.now() + (e.retryAfterSeconds ?? 60) * 1000);
+      }
     } finally {
       setSyncing(false);
     }
   }, []);
 
-  return { data, loaded, syncing, error, sync };
+  // Open the screen on the saved copy, then refresh it once if it is older than the 10-minute minimum.
+  const autoSynced = useRef(false);
+  useEffect(() => {
+    if (!loaded || !data || autoSynced.current) return;
+    autoSynced.current = true;
+    if (Date.now() >= nextSyncAtMs(data)) void sync();
+  }, [loaded, data, sync]);
+
+  const nextSyncAt = Math.max(nextSyncAtMs(data), blockedUntil);
+
+  return { data, loaded, syncing, error, sync, nextSyncAt };
 }

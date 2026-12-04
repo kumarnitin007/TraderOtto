@@ -23,6 +23,14 @@ export function env(name: string, fallback = "") {
   return Deno.env.get(name)?.trim() || fallback;
 }
 
+/** Service-role client for server-only tables (never hand it, or its results, to the browser unfiltered). */
+export function adminClient(): SupabaseClient | null {
+  const url = env("SUPABASE_URL");
+  const key = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
 export function userClient(request: Request): SupabaseClient | null {
   const authorization = request.headers.get("Authorization");
   const url = env("SUPABASE_URL");

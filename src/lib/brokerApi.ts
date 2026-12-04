@@ -23,6 +23,8 @@ export class BrokerApiError extends Error {
   constructor(
     public code: string,
     message: string,
+    /** For `rate_limited`: how long SnapTrade asked us to wait. */
+    public retryAfterSeconds?: number,
   ) {
     super(message);
   }
@@ -50,9 +52,17 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new BrokerApiError("offline", "Could not reach the server. Check your connection and that the broker-portfolio function is deployed.");
   }
-  const body = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+  const body = (await response.json().catch(() => ({}))) as {
+    error?: string;
+    message?: string;
+    retryAfterSeconds?: number;
+  };
   if (!response.ok) {
     const code = body.error ?? `http_${response.status}`;
+    if (code === "rate_limited") {
+      const wait = Number(body.retryAfterSeconds) > 0 ? Math.ceil(Number(body.retryAfterSeconds)) : 60;
+      throw new BrokerApiError(code, `SnapTrade is busy. Try again in ${wait}s.`, wait);
+    }
     const detail = body.message && code === "snaptrade_failed" ? ` ${body.message}` : "";
     throw new BrokerApiError(
       code,

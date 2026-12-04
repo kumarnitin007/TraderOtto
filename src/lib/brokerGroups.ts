@@ -205,6 +205,68 @@ export function groupByTicker(holdings: Holding[]): TickerGroup[] {
 }
 
 // ---------------------------------------------------------------------------
+// Sorting
+// ---------------------------------------------------------------------------
+
+export type BrokerSort = "attention" | "ticker" | "amount" | "worst" | "best" | "expiry";
+
+export const BROKER_SORTS: { id: BrokerSort; label: string; hint: string }[] = [
+  { id: "attention", label: "Attention first", hint: "Expiring soon or losing, then largest" },
+  { id: "ticker", label: "Ticker A–Z", hint: "Alphabetical" },
+  { id: "amount", label: "Amount", hint: "Largest value first" },
+  { id: "worst", label: "Gain/loss, worst first", hint: "Biggest losers on top" },
+  { id: "best", label: "Gain/loss, best first", hint: "Biggest winners on top" },
+  { id: "expiry", label: "Expiry", hint: "Soonest expiry first, shares last" },
+];
+
+export function normalizeBrokerSort(value: unknown): BrokerSort {
+  return BROKER_SORTS.some((option) => option.id === value) ? (value as BrokerSort) : "attention";
+}
+
+const nextExpiryDte = (g: TickerGroup) => (g.structures.length ? g.structures[0].structure.dte : Infinity);
+
+/** Orders combined ticker rows. "Attention first" is the order `groupByTicker` already returns. */
+export function sortTickerGroups(groups: TickerGroup[], sort: BrokerSort): TickerGroup[] {
+  if (sort === "attention") return groups;
+  const byTicker = (a: TickerGroup, b: TickerGroup) => a.ticker.localeCompare(b.ticker);
+  return [...groups].sort((a, b) => {
+    switch (sort) {
+      case "ticker":
+        return byTicker(a, b);
+      case "amount":
+        return Math.abs(b.value) - Math.abs(a.value) || byTicker(a, b);
+      case "worst":
+        return a.pnl - b.pnl || byTicker(a, b);
+      case "best":
+        return b.pnl - a.pnl || byTicker(a, b);
+      default:
+        return nextExpiryDte(a) - nextExpiryDte(b) || byTicker(a, b);
+    }
+  });
+}
+
+/** Orders single holdings the same way (used inside By account and By expiry). */
+export function sortHoldings<T extends Holding>(holdings: T[], sort: BrokerSort): T[] {
+  if (sort === "attention") return holdings;
+  const dte = (h: Holding) => (h.kind === "structure" ? h.structure.dte : Infinity);
+  const byTicker = (a: Holding, b: Holding) => a.ticker.localeCompare(b.ticker);
+  return [...holdings].sort((a, b) => {
+    switch (sort) {
+      case "ticker":
+        return byTicker(a, b);
+      case "amount":
+        return Math.abs(b.value) - Math.abs(a.value) || byTicker(a, b);
+      case "worst":
+        return a.pnl - b.pnl || byTicker(a, b);
+      case "best":
+        return b.pnl - a.pnl || byTicker(a, b);
+      default:
+        return dte(a) - dte(b) || byTicker(a, b);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // By account and by expiry
 // ---------------------------------------------------------------------------
 

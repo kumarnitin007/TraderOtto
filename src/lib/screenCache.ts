@@ -17,6 +17,7 @@ import {
 import { normalizeTradeScope, type TradeScope } from "@/lib/tradeScope";
 import { normalizeBrokerNicknames, type BrokerNicknames } from "@/lib/brokerNames";
 import { normalizeBrokerStars } from "@/lib/brokerStars";
+import { normalizeBrokerSort, type BrokerSort } from "@/lib/brokerGroups";
 
 export const SCREEN_CACHE_KEY = "trader-otto:screen-options";
 export const SCREEN_OPTIONS_EVENT = "trader-otto:screen-options-changed";
@@ -43,6 +44,8 @@ export type ScreenOptions = {
   brokerValue: "total" | "gain";
   /** Brokers screen: how positions are grouped. */
   brokerGroup: "ticker" | "account" | "expiry";
+  /** Brokers screen: row order (attention first, ticker, amount, gain/loss, expiry). */
+  brokerSort: BrokerSort;
   /** Short names for broker accounts, by broker account id. Follows the account. */
   brokerNicknames: BrokerNicknames;
   /** Broker holdings starred on the Brokers screen (ids), for holdings that aren't in the journal. */
@@ -79,6 +82,7 @@ export const SCREEN_OPTION_DEFAULTS: ScreenOptions = {
   tradeScope: "all",
   brokerValue: "total",
   brokerGroup: "ticker",
+  brokerSort: "attention",
   brokerNicknames: {},
   brokerStars: [],
   appWorkspace: "trader",
@@ -188,6 +192,7 @@ export function readScreenOptions(): ScreenOptions {
       brokerValue: parsed.brokerValue === "gain" ? "gain" : "total",
       brokerGroup:
         parsed.brokerGroup === "account" || parsed.brokerGroup === "expiry" ? parsed.brokerGroup : "ticker",
+      brokerSort: normalizeBrokerSort(parsed.brokerSort),
       brokerNicknames: normalizeBrokerNicknames(parsed.brokerNicknames),
       brokerStars: normalizeBrokerStars(parsed.brokerStars),
       appWorkspace: isAppWorkspace(parsed.appWorkspace)

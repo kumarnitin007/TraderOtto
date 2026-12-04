@@ -16,6 +16,17 @@ export type BrokerPosition = {
   marketValue: number | null;
   pnl: number | null;
   currency: string;
+  /**
+   * Set in the browser (never saved) when a stock price was refreshed from the shared quote cache.
+   * "broker" means the broker's own last price from the most recent sync is being shown.
+   */
+  priceSource?: "alpaca" | "broker";
+  /** When the shown price was current: the quote time for "alpaca", the sync time for "broker". */
+  priceAsOf?: string | null;
+  /** True when the price shown is older than it should be (cached quote, or no quote at all). */
+  priceStale?: boolean;
+  /** The broker's own last price from the sync, kept when an Alpaca price replaced it. */
+  brokerPrice?: number | null;
 };
 
 export type BrokerAccount = {
@@ -33,7 +44,16 @@ export type BrokerAccount = {
   error?: string;
 };
 
-export type BrokerPortfolio = { fetchedAt: string; accounts: BrokerAccount[] };
+export type BrokerPortfolio = {
+  fetchedAt: string;
+  accounts: BrokerAccount[];
+  /** True when the server returned the saved copy because the last pull was under 10 minutes ago. */
+  throttled?: boolean;
+  /** Earliest time the next pull is allowed (the server's rule, so the button can count down). */
+  nextSyncAt?: string;
+  /** Set when a brokerage was just linked, so the next sync may run immediately. */
+  syncUnlocked?: boolean;
+};
 
 /** A spread, condor, or single option built from one or more broker option legs. */
 export type BrokerStructure = {
@@ -326,6 +346,24 @@ export function draftFromStructure(structure: BrokerStructure, account: BrokerAc
       premiumOpen: structure.openPremium == null ? "" : structure.openPremium.toFixed(2),
     },
   };
+}
+
+const STRATEGY_ABBR: Record<string, string> = {
+  "Put Credit Spread": "PCS",
+  "Call Credit Spread": "CCS",
+  "Put Debit Spread": "PDS",
+  "Call Debit Spread": "CDS",
+  "Iron Condor": "IC",
+  "Cash-Secured Put": "CSP",
+  "Covered Call": "CC",
+  "Long Call": "LC",
+  "Long Put": "LP",
+  "Short Call": "SC",
+};
+
+/** "PCS", "IC", "CSP"... the short names traders use for a structure. Unknown labels pass through. */
+export function strategyAbbr(label: string): string {
+  return STRATEGY_ABBR[label] ?? label;
 }
 
 /** Compact strike text, e.g. "560/550P", "460P", "50/45P 60/65C". */

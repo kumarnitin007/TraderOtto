@@ -173,7 +173,8 @@ export function normalizeAccount(raw: Json, brokerByConnection: Map<string, stri
     type: String(raw.raw_type ?? ""),
     netValue: num(raw.net_value?.amount) ?? 0,
     currency: String(raw.net_value?.currency ?? "USD"),
-    lastSync: raw.sync_status?.positions ?? null,
+    // When the broker last delivered holdings to SnapTrade; older than our own pull means the broker data lags.
+    lastSync: raw.sync_status?.holdings?.last_successful_sync ?? raw.sync_status?.positions ?? null,
     positions: [],
     skipped: false,
   };

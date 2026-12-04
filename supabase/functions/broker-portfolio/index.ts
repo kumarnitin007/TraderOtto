@@ -24,7 +24,7 @@ import {
 } from "../_shared/snaptradeCore.ts";
 
 class SnapTradeError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public retryAfterSeconds: number | null = null) {
     super(message);
   }
 }
@@ -38,6 +38,8 @@ type Portfolio = {
   fetchedAt: string;
   accounts: NormalizedAccount[];
   connections: NormalizedConnection[];
+  /** Set when the user is about to link another brokerage, so the next sync may skip the minimum interval. */
+  syncUnlocked?: boolean;
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,7 +83,14 @@ async function snaptrade(
     } catch {
       payload = text;
     }
-    if (!response.ok) throw new SnapTradeError(response.status, describeError(payload));
+    if (!response.ok) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      throw new SnapTradeError(
+        response.status,
+        describeError(payload),
+        response.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0 ? Math.ceil(retryAfter) : null,
+      );
+    }
     return payload;
   }
 }
@@ -181,8 +190,10 @@ async function clearSnapshot(admin: SupabaseClient, userId: string) {
   if (error) console.error("snapshot clear failed", error.code);
 }
 
-// A second tap right after a sync returns the saved copy instead of re-hitting SnapTrade's rate limit.
-const SYNC_THROTTLE_MS = 15_000;
+// SnapTrade asks for no more than one poll per account every 10 minutes. Every sync pulls each account once, so
+// the minimum gap per user is also the gap per account. Until it passes, a sync returns the saved copy.
+// BROKER_MIN_SYNC_SECONDS can lower it (for testing) but never below 15 seconds.
+const SYNC_MIN_INTERVAL_MS = Math.max(15, Number(env("BROKER_MIN_SYNC_SECONDS", "600")) || 600) * 1000;
 
 function safeRedirect(value: unknown): string | undefined {
   if (typeof value !== "string" || !value) return undefined;
@@ -250,11 +261,17 @@ Deno.serve(async (request) => {
       if (access.mode === "none") return json({ error: "not_connected" }, 409);
       const saved = await readSnapshot(admin, user.id);
       if (saved === "schema_missing") return json({ error: "schema_missing" }, 500);
-      if (saved && Date.now() - saved.fetchedAtMs < SYNC_THROTTLE_MS) return json(saved.portfolio);
+      if (saved && !saved.portfolio.syncUnlocked && Date.now() - saved.fetchedAtMs < SYNC_MIN_INTERVAL_MS) {
+        return json({
+          ...saved.portfolio,
+          throttled: true,
+          nextSyncAt: new Date(saved.fetchedAtMs + SYNC_MIN_INTERVAL_MS).toISOString(),
+        });
+      }
 
       const portfolio = await loadPortfolio(access, saved?.portfolio ?? null);
       await writeSnapshot(admin, user.id, portfolio);
-      return json(portfolio);
+      return json({ ...portfolio, throttled: false, nextSyncAt: new Date(Date.now() + SYNC_MIN_INTERVAL_MS).toISOString() });
     }
 
     if (action === "connect") {
@@ -264,6 +281,11 @@ Deno.serve(async (request) => {
         body: { connectionType: "read", customRedirect: safeRedirect(body.redirect) },
       })) as { redirectURI?: string };
       if (!payload?.redirectURI) return json({ error: "snaptrade_failed", message: "No connection link returned." }, 502);
+      // Linking another brokerage changes what a sync returns, so allow the next sync immediately.
+      const current = await readSnapshot(admin, user.id);
+      if (current && current !== "schema_missing") {
+        await writeSnapshot(admin, user.id, { ...current.portfolio, syncUnlocked: true });
+      }
       return json({ redirectUrl: payload.redirectURI });
     }
 
@@ -322,6 +344,13 @@ Deno.serve(async (request) => {
     return json({ error: "unknown_action" }, 400);
   } catch (cause) {
     if (cause instanceof SnapTradeError) {
+      if (cause.status === 429) {
+        const wait = cause.retryAfterSeconds ?? 60;
+        return json(
+          { error: "rate_limited", retryAfterSeconds: wait, message: `SnapTrade is busy. Try again in ${wait}s.` },
+          429,
+        );
+      }
       return json({ error: "snaptrade_failed", status: cause.status, message: cause.message }, 502);
     }
     return json({ error: "broker_failed", message: cause instanceof Error ? cause.message : "Unexpected error." }, 500);

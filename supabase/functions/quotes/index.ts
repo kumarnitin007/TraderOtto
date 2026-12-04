@@ -1,4 +1,5 @@
 import {
+  adminClient,
   alpaca,
   env,
   json,
@@ -8,9 +9,60 @@ import {
 } from "../_shared/common.ts";
 import { readSnapshot, writeSnapshot } from "../_shared/market.ts";
 
+type Quote = { price: number; ts?: string; stale?: boolean };
+
+// Shared across every user: a symbol fetched from Alpaca within this window is served from `price_cache`
+// instead of being fetched again. Design/supabase/price-cache.sql creates the table.
+const PRICE_CACHE_TTL_MS = 20_000;
+
+/**
+ * Latest trade per symbol, Alpaca at most once per symbol per window across all users. If Alpaca fails or
+ * omits a symbol, the last cached price is returned and flagged `stale`.
+ */
+async function sharedQuotes(symbols: string[]): Promise<Record<string, Quote>> {
+  const admin = adminClient();
+  const cached = new Map<string, { quote: Quote; fresh: boolean }>();
+  if (admin) {
+    const { data } = await admin.from("price_cache").select("symbol,price,as_of,updated_at").in("symbol", symbols);
+    for (const row of data ?? []) {
+      const price = Number(row.price);
+      if (!Number.isFinite(price)) continue;
+      cached.set(row.symbol, {
+        quote: { price, ts: row.as_of },
+        fresh: Date.now() - Date.parse(row.updated_at) < PRICE_CACHE_TTL_MS,
+      });
+    }
+  }
+
+  const need = symbols.filter((symbol) => !cached.get(symbol)?.fresh);
+  const live = need.length ? await latestTrades(need) : {};
+  if (admin && Object.keys(live).length) {
+    const now = new Date().toISOString();
+    await admin.from("price_cache").upsert(
+      Object.entries(live).map(([symbol, quote]) => ({
+        symbol,
+        price: quote.price,
+        as_of: quote.ts ?? now,
+        source: "alpaca",
+        updated_at: now,
+      })),
+    );
+  }
+
+  const result: Record<string, Quote> = {};
+  for (const symbol of symbols) {
+    const fresh = cached.get(symbol)?.fresh ? cached.get(symbol)!.quote : null;
+    const old = cached.get(symbol)?.quote;
+    if (fresh) result[symbol] = fresh;
+    else if (live[symbol]) result[symbol] = live[symbol];
+    else if (old) result[symbol] = { ...old, stale: true };
+  }
+  return result;
+}
+
 async function latestTrades(symbols: string[]) {
   const creds = alpaca();
-  const quotes: Record<string, { price: number; ts?: string }> = {};
+  const quotes: Record<string, Quote> = {};
   if (!creds.configured) return quotes;
   for (let index = 0; index < symbols.length; index += 50) {
     const group = symbols.slice(index, index + 50);
@@ -151,7 +203,7 @@ Deno.serve(async (request) => {
       const data = await technicals(symbols);
       return json({ technicals: data, source: Object.keys(data).length ? "alpaca" : "unavailable", fetchedAt: new Date().toISOString() });
     }
-    const quotes = await latestTrades(symbols);
+    const quotes = await sharedQuotes(symbols);
     let savedAt: string | null = null;
     if (profile) {
       const { snapshot } = await readSnapshot(profile.client, profile.user.id);

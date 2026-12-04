@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -8,6 +9,7 @@ import {
   LineChart,
   LogOut,
   PenLine,
+  Plus,
   Rows3,
   Settings,
   type LucideIcon,
@@ -44,6 +46,10 @@ const ALL_NAV: { href: string; label: string; icon: LucideIcon }[] = [
 ];
 // Brokers needs the Supabase backend (it holds the SnapTrade keys and saves positions).
 const NAV = ALL_NAV.filter((item) => item.href !== "/brokers" || brokerPortfolioAvailable);
+// Phone bottom bar: Positions, Brokers, a raised + (Log trade) in the middle, Performance, Settings.
+// Alerts moved to the bell in the header.
+const MOBILE_NAV = NAV.filter((item) => item.href !== "/log" && item.href !== "/notifications");
+const MOBILE_NAV_CENTER = Math.ceil(MOBILE_NAV.length / 2);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -131,16 +137,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {trading && <AlpacaStatus compact />}
+                {trading && (
+                  <Link
+                    href="/notifications"
+                    aria-label={unreadCount > 0 ? `Alerts, ${unreadCount} unread` : "Alerts"}
+                    className={`relative -my-2 flex h-11 w-9 items-center justify-center ${
+                      pathname === "/notifications" ? "text-otto-green" : "text-otto-text-dim"
+                    }`}
+                  >
+                    <Bell size={19} strokeWidth={2} />
+                    {unreadCount > 0 && (
+                      <span className="absolute right-0 top-1.5 min-w-[16px] rounded-full bg-otto-red px-1 text-center text-[9.5px] font-bold leading-4 text-black">
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    )}
+                  </Link>
+                )}
                 <WorkspaceSwitcher compact />
-                <ThemeToggle compact />
-                <button
-                  type="button"
-                  onClick={() => void signOut()}
-                  className="flex h-7 w-7 items-center justify-center rounded-full border border-otto-divider text-otto-text-dim"
-                  aria-label="Log out"
-                >
-                  <LogOut size={13} />
-                </button>
+                {/* In Trader the theme and Log out live in Settings, which keeps this header to the essentials. */}
+                {!trading && <ThemeToggle compact />}
+                {!trading && (
+                  <button
+                    type="button"
+                    onClick={() => void signOut()}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-otto-divider text-otto-text-dim"
+                    aria-label="Log out"
+                  >
+                    <LogOut size={13} />
+                  </button>
+                )}
               </div>
             </div>
             {trading && <PnlOverview compact />}
@@ -188,30 +213,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       {trading && (
-      <nav className="fixed bottom-0 left-0 right-0 z-10 flex border-t border-otto-divider bg-otto-bg/90 px-2 pb-[calc(9px+env(safe-area-inset-bottom))] pt-[9px] backdrop-blur-[14px] desk:hidden">
-        {NAV.map((item) => {
+      <nav className="fixed bottom-0 left-0 right-0 z-10 flex items-end border-t border-otto-divider bg-otto-bg/90 px-2 pb-[calc(9px+env(safe-area-inset-bottom))] pt-[9px] backdrop-blur-[14px] desk:hidden">
+        {MOBILE_NAV.map((item, index) => {
           const Icon = item.icon;
           const active = pathname === item.href;
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`relative flex flex-1 flex-col items-center gap-[3px] px-0 pb-1 pt-1.5 ${
-                active ? "text-otto-text" : "text-otto-text-faint"
-              }`}
-            >
-              <Icon
-                size={21}
-                strokeWidth={active ? 2.3 : 1.8}
-                className={active ? "text-otto-green" : "text-otto-text-faint"}
-              />
-              <span className="text-[10.5px] font-semibold">{item.label}</span>
-              {item.href === "/notifications" && unreadCount > 0 && (
-                <span className="absolute left-1/2 top-0 ml-2 rounded-full bg-otto-red px-1 text-[9px] font-bold text-black">
-                  {unreadCount}
-                </span>
+            <Fragment key={item.href}>
+              {index === MOBILE_NAV_CENTER && (
+                <div className="flex min-h-[48px] flex-1 items-center justify-center">
+                  <Link
+                    href="/log"
+                    aria-label="Log trade"
+                    title="Log trade"
+                    className="-mt-6 flex h-[52px] w-[52px] items-center justify-center rounded-full bg-otto-green text-black shadow-lg ring-4 ring-otto-bg"
+                  >
+                    <Plus size={26} strokeWidth={2.6} />
+                  </Link>
+                </div>
               )}
-            </Link>
+              <Link
+                href={item.href}
+                className={`relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-[3px] px-0 ${
+                  active ? "text-otto-text" : "text-otto-text-faint"
+                }`}
+              >
+                <Icon
+                  size={21}
+                  strokeWidth={active ? 2.3 : 1.8}
+                  className={active ? "text-otto-green" : "text-otto-text-faint"}
+                />
+                <span className="text-[10.5px] font-semibold">{item.label}</span>
+              </Link>
+            </Fragment>
           );
         })}
       </nav>

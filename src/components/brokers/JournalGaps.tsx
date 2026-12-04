@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { ReviewCallout } from "@/components/brokers/ReviewCallout";
 import { TradeRow } from "@/components/positions/TradeRow";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useTrades } from "@/hooks/useTrades";
@@ -18,7 +17,7 @@ function badgeText(gap: JournalGap): string {
 
 /**
  * Open journal trades the last broker sync doesn't back up, each with an indicator and a one-tap
- * route into the same close form the Positions screen uses.
+ * route into the same close form the Positions screen uses. The attention row decides when it shows.
  */
 export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: string }) {
   const { closeTrade, deleteTrade, setTradeTracked } = useTrades();
@@ -39,7 +38,7 @@ export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: 
   }
 
   return (
-    <ReviewCallout label="Not at broker" count={gaps.length} className="mb-3">
+    <>
       <div>
         <div className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-[0.4px] text-otto-amber">
           <AlertTriangle size={14} />
@@ -102,6 +101,6 @@ export function JournalGaps({ gaps, savedAgo }: { gaps: JournalGap[]; savedAgo: 
           );
         })}
       </div>
-    </ReviewCallout>
+    </>
   );
 }
