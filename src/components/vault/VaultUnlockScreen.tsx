@@ -72,6 +72,7 @@ function PasswordField({
   onChange,
   autoComplete,
   describedBy,
+  autoFocus = false,
 }: {
   id: string;
   label: string;
@@ -79,6 +80,8 @@ function PasswordField({
   onChange: (value: string) => void;
   autoComplete: string;
   describedBy?: string;
+  /** Puts the cursor in the field as soon as the screen opens, so typing can start straight away. */
+  autoFocus?: boolean;
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -91,6 +94,7 @@ function PasswordField({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           autoComplete={autoComplete}
+          autoFocus={autoFocus}
           aria-describedby={describedBy}
           className="!w-full !border-0 bg-transparent px-3 py-2.5 !text-[15px]"
         />
@@ -220,6 +224,7 @@ export function VaultUnlockScreen({
                 onChange={setPassword}
                 autoComplete="new-password"
                 describedBy={strengthId}
+                autoFocus
               />
               <div id={strengthId} className="flex items-center gap-1.5" aria-live="polite">
                 {[0, 1, 2, 3].map((index) => (
@@ -360,6 +365,7 @@ export function VaultUnlockScreen({
                 value={password}
                 onChange={setPassword}
                 autoComplete="current-password"
+                autoFocus
               />
 
               {displayError && (

@@ -37,6 +37,7 @@ import {
   ENCRYPTED_EXPORT_EXTENSION,
   isEncryptedVaultExport,
 } from "@/lib/vault/exportFile";
+import { PROTECTED_XLSX_EXTENSION, protectedVaultXlsxBlob } from "@/lib/vault/xlsxExport";
 import type { VaultItem, VaultKind, VaultTag } from "@/lib/vaultRepository";
 
 type ExportMode = VaultExportScope["mode"];
@@ -55,8 +56,12 @@ export function VaultDataTransfer({
   onVerifyPassword: (password: string) => Promise<boolean>;
 }) {
   const [protectExport, setProtectExport] = useState(false);
-  const [protectedFormat, setProtectedFormat] = useState<"encrypted" | "csv">("encrypted");
+  const [protectedFormat, setProtectedFormat] = useState<"encrypted" | "xlsx" | "csv">(
+    "encrypted"
+  );
   const [exportPassword, setExportPassword] = useState("");
+  /** Optional separate password for the Excel file; the master password is used when left blank. */
+  const [filePassword, setFilePassword] = useState("");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState("");
   // Checked after mount: the share sheet only exists in the browser, not during static rendering.
@@ -139,7 +144,13 @@ export function VaultDataTransfer({
         setExportError("Incorrect master password.");
         return;
       }
-      if (protectedFormat === "csv") {
+      if (protectedFormat === "xlsx") {
+        const sent = await deliver(
+          exportFilename(exportScope, PROTECTED_XLSX_EXTENSION),
+          await protectedVaultXlsxBlob(csv, filePassword || exportPassword)
+        );
+        if (!sent) return;
+      } else if (protectedFormat === "csv") {
         // The password only proves it is you; the file itself is a normal, readable CSV.
         if (!confirmReadable()) return;
         if (!(await deliver(exportFilename(exportScope), vaultCsvBlob(csv)))) return;
@@ -152,6 +163,7 @@ export function VaultDataTransfer({
         if (!sent) return;
       }
       setExportPassword("");
+      setFilePassword("");
     } catch (cause) {
       setExportError(
         cause instanceof Error ? cause.message : "Could not create the protected export."
@@ -251,14 +263,15 @@ export function VaultDataTransfer({
         </p>
         <DataTransferNotice tone="warning">
           CSV exports are plaintext and include readable secrets. For a file that is safe to store
-          or send, choose the encrypted file; it cannot be opened without your master password, so
-          keep that safe.
+          or send, choose the encrypted file or the password-protected Excel file. The first needs your master
+          password; the Excel file asks for the password you set. Keep it safe, as neither can be
+          recovered.
         </DataTransferNotice>
 
         <DataTransferCard
           icon={Download}
           title="Export vault"
-          description="Choose all items, one category, or one tag. Download a readable CSV, or an encrypted file that needs your master password."
+          description="Choose all items, one category, or one tag. Download a readable CSV, a password-protected Excel file, or an encrypted file that needs your master password."
           className="mt-3"
         >
           <fieldset className="space-y-2">
@@ -364,7 +377,7 @@ export function VaultDataTransfer({
               </span>
               <span className="mt-0.5 block text-[11.5px] leading-relaxed text-otto-text-faint">
                 Re-checks your master password before the file is made. You then choose an encrypted
-                file or a readable CSV.
+                file, a password-protected Excel file, or a readable CSV.
               </span>
             </span>
           </label>
@@ -378,6 +391,13 @@ export function VaultDataTransfer({
                 onChange={() => setProtectedFormat("encrypted")}
                 label="Encrypted file (.ottovault)"
                 detail="AES-256, needs the password"
+              />
+              <ScopeOption
+                name="export-format"
+                checked={protectedFormat === "xlsx"}
+                onChange={() => setProtectedFormat("xlsx")}
+                label="Excel file (.xlsx)"
+                detail="Password to open, AES-256"
               />
               <ScopeOption
                 name="export-format"
@@ -408,6 +428,25 @@ export function VaultDataTransfer({
             </label>
           )}
 
+          {protectExport && protectedFormat === "xlsx" && (
+            <label className="mt-3 block">
+              <span className="mb-1 block text-[12px] font-medium text-otto-text-dim">
+                Excel file password
+                <span className="ml-1 font-normal text-otto-text-faint">
+                  optional · blank uses your master password
+                </span>
+              </span>
+              <input
+                type="password"
+                value={filePassword}
+                onChange={(event) => setFilePassword(event.target.value)}
+                autoComplete="new-password"
+                placeholder="Password Excel will ask for"
+                className="w-full rounded-[10px] border border-otto-divider bg-otto-bg px-3 py-2.5 !text-[15px]"
+              />
+            </label>
+          )}
+
           {exportError && (
             <p className="mt-2 text-[12px] font-medium text-otto-red">{exportError}</p>
           )}
@@ -424,7 +463,9 @@ export function VaultDataTransfer({
                   : "Encrypting…"
                 : protectExport && protectedFormat === "encrypted"
                   ? `Download protected file (${exportCount})`
-                  : `Download CSV (${exportCount})`}
+                  : protectExport && protectedFormat === "xlsx"
+                    ? `Download Excel file (${exportCount})`
+                    : `Download CSV (${exportCount})`}
             </DataTransferButton>
             {canShare && (
               <DataTransferButton

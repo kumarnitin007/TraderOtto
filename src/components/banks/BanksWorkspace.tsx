@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -8,6 +8,7 @@ import {
   Check,
   Copy,
   Download,
+  Lock,
   Info,
   Landmark,
   Maximize2,
@@ -73,6 +74,9 @@ import {
 } from "@/lib/banksPreferences";
 import { accountMatchKey, depositMatchKey, ottoSheets, parseBankSheets, planBankImport, type ParsedTransfer } from "@/lib/banksTransfer";
 import { holdingHistory } from "@/lib/banksHistory";
+import { WrongExcelPasswordError, decryptXlsx, encryptXlsx, isEncryptedXlsx } from "@/lib/excelEncrypt";
+import { saveBlob } from "@/lib/saveFile";
+import { XLSX_MIME } from "@/lib/vault/xlsxExport";
 import { billStatus, billWhen, monthKey, pendingBills } from "@/lib/bills";
 import { fmtDate } from "@/lib/pnl";
 import {
@@ -927,6 +931,16 @@ function BanksSettings({
   const [transferOpen, setTransferOpen] = useState(false);
   const [preview, setPreview] = useState<ParsedTransfer | null>(null);
   const [transferNote, setTransferNote] = useState("");
+  const [protectExport, setProtectExport] = useState(false);
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportConfirm, setExportConfirm] = useState("");
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  /** A password-protected workbook the user picked; held until they enter its password. */
+  const [lockedFile, setLockedFile] = useState<{ name: string; bytes: Uint8Array } | null>(null);
+  const [openPassword, setOpenPassword] = useState("");
+  const [openError, setOpenError] = useState("");
+  const [opening, setOpening] = useState(false);
   const [clearNote, setClearNote] = useState("");
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1098,13 +1112,74 @@ function BanksSettings({
               event.target.value = "";
               if (!file) return;
               setTransferNote("");
-              void readTransferFile(file).then(setPreview).catch(() => setTransferNote("Could not read that file."));
+              setPreview(null);
+              setLockedFile(null);
+              setOpenPassword("");
+              setOpenError("");
+              void file
+                .arrayBuffer()
+                .then(async (buffer) => {
+                  const bytes = new Uint8Array(buffer);
+                  if (await isEncryptedXlsx(bytes)) {
+                    setLockedFile({ name: file.name, bytes });
+                    return;
+                  }
+                  setPreview(await parseTransferBytes(bytes));
+                })
+                .catch(() => setTransferNote("Could not read that file."));
             }}
           />
           <DataTransferButton variant="secondary" onClick={() => fileRef.current?.click()}>
             <Upload size={14} />
             Choose file
           </DataTransferButton>
+          {lockedFile && (
+            <div className="mt-3 space-y-2 rounded-xl bg-otto-bg px-3 py-3">
+              <p className="flex items-center gap-1.5 text-[13px] font-semibold">
+                <Lock size={14} />
+                {lockedFile.name} is password protected
+              </p>
+              <input
+                type="password"
+                value={openPassword}
+                autoFocus
+                onChange={(event) => {
+                  setOpenPassword(event.target.value);
+                  setOpenError("");
+                }}
+                autoComplete="off"
+                placeholder="Password for this file"
+                className="w-full rounded-[10px] border border-otto-divider bg-otto-surface px-3 py-2.5 !text-[15px]"
+              />
+              {openError && <p className="text-[12px] font-medium text-otto-red">{openError}</p>}
+              <DataTransferButton
+                disabled={!openPassword || opening}
+                onClick={() => {
+                  setOpening(true);
+                  setOpenError("");
+                  void decryptXlsx(lockedFile.bytes, openPassword)
+                    .then(parseTransferBytes)
+                    .then((parsed) => {
+                      setPreview(parsed);
+                      setLockedFile(null);
+                      setOpenPassword("");
+                    })
+                    .catch((cause) =>
+                      setOpenError(
+                        cause instanceof WrongExcelPasswordError
+                          ? "Incorrect password."
+                          : cause instanceof Error
+                            ? cause.message
+                            : "Could not open the file."
+                      )
+                    )
+                    .finally(() => setOpening(false));
+                }}
+              >
+                {opening ? "Opening…" : "Unlock and preview"}
+              </DataTransferButton>
+            </div>
+          )}
           {preview && (
             <ImportPreview
               preview={preview}
@@ -1128,12 +1203,84 @@ function BanksSettings({
         <DataTransferCard
           icon={Download}
           title="Export accounts"
-          description="Download a workbook or CSV. Either file can be imported back into Banks."
+          description="Download a workbook or CSV. Either file can be imported back into Banks. The workbook can be password protected."
         >
+          <label className="mb-3 flex cursor-pointer items-start gap-3 rounded-xl bg-otto-bg px-3 py-2.5">
+            <input
+              type="checkbox"
+              checked={protectExport}
+              onChange={(event) => {
+                setProtectExport(event.target.checked);
+                setExportError("");
+              }}
+              className="mt-0.5 h-4 w-4 accent-otto-green"
+            />
+            <span>
+              <span className="flex items-center gap-1.5 text-[14px] font-medium">
+                <Lock size={14} />
+                Password protect the workbook
+              </span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-otto-text-faint">
+                Excel asks for the password when the file is opened. Leave this off for a normal
+                workbook. It does not apply to the CSV.
+              </span>
+            </span>
+          </label>
+          {protectExport && (
+            <div className="mb-3 space-y-2">
+              <input
+                type="password"
+                value={exportPassword}
+                onChange={(event) => {
+                  setExportPassword(event.target.value);
+                  setExportError("");
+                }}
+                autoComplete="new-password"
+                placeholder="Choose a password"
+                className="w-full rounded-[10px] border border-otto-divider bg-otto-bg px-3 py-2.5 !text-[15px]"
+              />
+              <input
+                type="password"
+                value={exportConfirm}
+                onChange={(event) => {
+                  setExportConfirm(event.target.value);
+                  setExportError("");
+                }}
+                autoComplete="new-password"
+                placeholder="Confirm password"
+                className="w-full rounded-[10px] border border-otto-divider bg-otto-bg px-3 py-2.5 !text-[15px]"
+              />
+              <p className="text-[11.5px] leading-relaxed text-otto-text-faint">
+                The password cannot be recovered. If you forget it, the file cannot be opened.
+              </p>
+            </div>
+          )}
+          {exportError && (
+            <p className="mb-2 text-[12px] font-medium text-otto-red">{exportError}</p>
+          )}
           <div className="grid grid-cols-2 gap-2">
-            <DataTransferButton onClick={() => void exportWorkbook(accounts, deposits)}>
-              <Download size={14} />
-              Export workbook
+            <DataTransferButton
+              disabled={exporting}
+              onClick={() => {
+                if (protectExport) {
+                  if (!exportPassword) return setExportError("Choose a password.");
+                  if (exportPassword !== exportConfirm) return setExportError("The passwords don't match.");
+                }
+                setExporting(true);
+                setExportError("");
+                void exportWorkbook(accounts, deposits, protectExport ? exportPassword : undefined)
+                  .then(() => {
+                    setExportPassword("");
+                    setExportConfirm("");
+                  })
+                  .catch((cause) =>
+                    setExportError(cause instanceof Error ? cause.message : "Could not export.")
+                  )
+                  .finally(() => setExporting(false));
+              }}
+            >
+              {protectExport ? <Lock size={14} /> : <Download size={14} />}
+              {exporting ? "Exporting…" : protectExport ? "Export protected" : "Export workbook"}
             </DataTransferButton>
             <DataTransferButton variant="secondary" onClick={() => downloadBanksCsv(accounts, deposits)}>
               <Download size={14} />
@@ -1891,18 +2038,25 @@ function downloadBanksCsv(accounts: BankAccount[], deposits: BankDeposit[]) {
   URL.revokeObjectURL(url);
 }
 
-async function exportWorkbook(accounts: BankAccount[], deposits: BankDeposit[]) {
+/** Downloads the workbook. With a password, Excel asks for it when the file is opened. */
+async function exportWorkbook(accounts: BankAccount[], deposits: BankDeposit[], password?: string) {
   const XLSX = await import("xlsx");
   const book = XLSX.utils.book_new();
   for (const sheet of ottoSheets(accounts, deposits)) {
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(sheet.rows), sheet.name);
   }
-  XLSX.writeFile(book, "otto-banks.xlsx");
+  if (!password) {
+    XLSX.writeFile(book, "otto-banks.xlsx");
+    return;
+  }
+  const plain = new Uint8Array(XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
+  const encrypted = await encryptXlsx(plain, password);
+  saveBlob("otto-banks-protected.xlsx", new Blob([encrypted as BlobPart], { type: XLSX_MIME }));
 }
 
-async function readTransferFile(file: File) {
+async function parseTransferBytes(bytes: Uint8Array) {
   const XLSX = await import("xlsx");
-  const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+  const book = XLSX.read(bytes, { type: "array" });
   return parseBankSheets(
     book.SheetNames.map((name) => ({
       name,
