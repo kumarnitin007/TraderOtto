@@ -63,7 +63,7 @@ describe("bank history", () => {
     const growth = growthSinceStart(snapshots, [account(130)], [deposit()], "USD", null);
     expect(growth.change).toBe(30);
     expect(dailySeries(snapshots, [account(130)], [deposit()], "USD", null)).toEqual([{ date: "2026-09-01", total: 180 }]);
-    expect(balanceChanges(snapshots, [account(130)], [deposit()])[0]).toMatchObject({ before: 100, after: 130 });
+    expect(balanceChanges(snapshots, [account(130)], [deposit()])[0]).toMatchObject({ before: 100, after: 130, liability: false });
   });
 
   it("splits a range change by where the money sits", () => {
@@ -102,3 +102,4 @@ describe("bank history", () => {
     ]);
   });
 });
+

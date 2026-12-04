@@ -21,7 +21,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { AddButton, FallbackRateNote, HoldingHistoryCard } from "@/components/banks/BanksCards";
+import { AddButton, EYEBROW, FallbackRateNote, HoldingHistoryCard } from "@/components/banks/BanksCards";
 import { BanksActivity, BanksPerformance } from "@/components/banks/BanksInsights";
 import { BanksBills, BanksOverview } from "@/components/banks/BanksOverview";
 import { OttoPreferencesEntry } from "@/components/settings/OttoPreferences";
@@ -73,7 +73,7 @@ import {
 } from "@/lib/banksPreferences";
 import { accountMatchKey, depositMatchKey, ottoSheets, parseBankSheets, planBankImport, type ParsedTransfer } from "@/lib/banksTransfer";
 import { holdingHistory } from "@/lib/banksHistory";
-import { billStatus, monthKey, pendingBills } from "@/lib/bills";
+import { billStatus, billWhen, monthKey, pendingBills } from "@/lib/bills";
 import { fmtDate } from "@/lib/pnl";
 import {
   ACCOUNT_KINDS,
@@ -180,6 +180,9 @@ export function BanksWorkspace() {
     const status = billStatus(bill, today);
     return status.active && status.paid;
   });
+  const laterBills = lifeBills.bills
+    .filter((bill) => !billStatus(bill, today).active)
+    .map((bill) => ({ id: bill.id, name: bill.name, amount: bill.amount, note: billWhen(bill) }));
 
   async function setBillPaid(id: string, paid: boolean) {
     const bill = lifeBills.bills.find((item) => item.id === id);
@@ -237,7 +240,7 @@ export function BanksWorkspace() {
   const editingDeposit = editor?.kind === "deposit" && editor.id ? banks.deposits.find((item) => item.id === editor.id) ?? null : null;
 
   return (
-    <div className={`mx-auto max-w-[720px] pb-28 ${tab === "overview" ? "desk:max-w-none" : ""}`}>
+    <div className="mx-auto max-w-[720px] pb-28 desk:max-w-none">
       {banks.error && <p className="mb-3 rounded-xl bg-otto-red-soft px-3.5 py-3 text-[12px] text-otto-red">{banks.error}</p>}
       {notice && <p className="mb-3 rounded-xl bg-otto-red-soft px-3.5 py-3 text-[12px] text-otto-red">{notice}</p>}
       {tab === "overview" && (
@@ -260,8 +263,10 @@ export function BanksWorkspace() {
       )}
       {tab === "bills" && (
         <BanksBills
-          pending={pending}
+          pending={pending.filter((row) => row.bill.dueSet)}
+          noDue={pending.filter((row) => !row.bill.dueSet)}
           paid={paidBills.map((bill) => ({ id: bill.id, name: bill.name, amount: bill.amount }))}
+          later={laterBills}
           loading={lifeBills.loading}
           error={lifeBills.error}
           readonly={lifeBills.readonly}
@@ -286,8 +291,16 @@ export function BanksWorkspace() {
           accounts={banks.accounts}
           deposits={banks.deposits}
           snapshots={banks.snapshots}
+          prefs={prefs}
           loading={banks.loading}
+          readonly={banks.readonly}
           onOpenDeposit={(id) => openDetail({ kind: "deposit", id })}
+          onOpenAccount={(id) => setSheet({ kind: "account", id })}
+          onMarkMatured={(id) => {
+            const deposit = banks.deposits.find((item) => item.id === id);
+            if (deposit) void banks.saveDeposit({ ...deposit, closed: true }, id).catch((cause) => setNotice(cause instanceof Error ? cause.message : "Could not update this deposit."));
+          }}
+          onUpdateDeposit={(id) => setAmountEdit({ kind: "deposit", id })}
         />
       )}
       {tab === "performance" && (
@@ -297,6 +310,7 @@ export function BanksWorkspace() {
           snapshots={banks.snapshots}
           prefs={prefs}
           historyNote={banks.historyNote}
+          onPrefs={savePrefs}
           onOpenSettings={() => setTab("settings")}
         />
       )}
@@ -471,6 +485,8 @@ export function BanksWorkspace() {
   );
 }
 
+const GROUP_LIMIT = 6;
+
 function Holdings({
   accounts,
   deposits,
@@ -502,6 +518,7 @@ function Holdings({
   ].filter((group) => group.accounts.length || group.deposits.length);
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState<HoldingSort>("group");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const shown = filter === "all" ? groups : groups.filter((group) => group.id === filter);
   const shownAccounts = shown.flatMap((group) => group.accounts);
   const shownDeposits = shown.flatMap((group) => group.deposits);
@@ -515,27 +532,27 @@ function Holdings({
         <AddButton onClick={onAdd} />
       </div>
       {groups.length > 0 && (
-        <HoldingsTotal
-          accounts={shownAccounts}
-          deposits={shownDeposits}
-          prefs={prefs}
-          rate={rate}
-          fallback={fallback}
-          onOpenSettings={onOpenSettings}
-        />
-      )}
-      {groups.length > 0 && (
-        <div className="mt-3 flex items-center gap-2">
-          {groups.length > 1 && (
-            <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-1">
-              <FilterChip label="All" active={filter === "all"} onClick={() => setFilter("all")} />
-              {groups.map((group) => (
-                <FilterChip key={group.id} label={group.label} active={filter === group.id} onClick={() => setFilter(group.id)} />
-              ))}
+        <div className="mt-4 flex flex-col gap-3 rounded-2xl bg-otto-surface px-5 py-4 desk:flex-row desk:items-center desk:justify-between">
+          <HoldingsTotal
+            accounts={shownAccounts}
+            deposits={shownDeposits}
+            prefs={prefs}
+            rate={rate}
+            fallback={fallback}
+            onOpenSettings={onOpenSettings}
+          />
+          <div className="flex min-w-0 items-center gap-2">
+            {groups.length > 1 && (
+              <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-1 desk:pb-0">
+                <FilterChip label="All" active={filter === "all"} onClick={() => setFilter("all")} />
+                {groups.map((group) => (
+                  <FilterChip key={group.id} label={group.label} active={filter === group.id} onClick={() => setFilter(group.id)} />
+                ))}
+              </div>
+            )}
+            <div className="ml-auto shrink-0">
+              <HoldingSortMenu sort={sort} onSort={setSort} />
             </div>
-          )}
-          <div className="ml-auto">
-            <HoldingSortMenu sort={sort} onSort={setSort} />
           </div>
         </div>
       )}
@@ -544,37 +561,49 @@ function Holdings({
           {loading ? "Loading accounts…" : "Checking, deposits, trading balances, cards, and loans go here."}
         </p>
       )}
-      {sort === "group"
-        ? shown.map((group) => (
-            <div key={group.id} className="mt-4">
-              <GroupHeading
-                label={group.label}
-                accounts={group.accounts}
-                deposits={group.deposits}
-                prefs={prefs}
-                rate={rate}
-              />
-              <div className="space-y-2">
-                {group.accounts.map((item) => (
-                  <AccountHolding key={item.id} item={item} prefs={prefs} rate={rate} duplicate={duplicates.has(item.id)} onOpen={onOpenAccount} />
-                ))}
-                {group.deposits.map((item) => (
-                  <DepositHolding key={item.id} item={item} prefs={prefs} rate={rate} duplicate={duplicates.has(item.id)} onOpen={onOpenDeposit} />
-                ))}
+      {sort === "group" ? (
+        <div className="mt-3 space-y-3 desk:columns-2 desk:gap-3 desk:space-y-0">
+          {shown.map((group) => {
+            const rows = [
+              ...group.accounts.map((item) => (
+                <AccountHolding key={item.id} item={item} prefs={prefs} rate={rate} duplicate={duplicates.has(item.id)} onOpen={onOpenAccount} />
+              )),
+              ...group.deposits.map((item) => (
+                <DepositHolding key={item.id} item={item} prefs={prefs} rate={rate} duplicate={duplicates.has(item.id)} onOpen={onOpenDeposit} />
+              )),
+            ];
+            const collapsible = filter === "all" && rows.length > GROUP_LIMIT;
+            const open = expanded[group.id] || !collapsible;
+            return (
+              <div key={group.id} className="overflow-hidden rounded-2xl bg-otto-surface desk:mb-3 desk:break-inside-avoid">
+                <GroupHeading label={group.label} accounts={group.accounts} deposits={group.deposits} prefs={prefs} rate={rate} />
+                <div className="divide-y divide-otto-divider">{open ? rows : rows.slice(0, GROUP_LIMIT)}</div>
+                {collapsible && (
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((current) => ({ ...current, [group.id]: !open }))}
+                    className="w-full border-t border-otto-divider py-2.5 text-[12px] font-bold text-otto-text-dim hover:bg-otto-surface-raise/60"
+                  >
+                    {open ? "Show fewer" : `Show ${rows.length - GROUP_LIMIT} more`}
+                  </button>
+                )}
               </div>
-            </div>
-          ))
-        : flat.length > 0 && (
-            <div className="mt-4 space-y-2">
-              {flat.map((row) =>
-                row.kind === "account" ? (
-                  <AccountHolding key={row.account.id} item={row.account} prefs={prefs} rate={rate} duplicate={duplicates.has(row.account.id)} onOpen={onOpenAccount} />
-                ) : (
-                  <DepositHolding key={row.deposit.id} item={row.deposit} prefs={prefs} rate={rate} duplicate={duplicates.has(row.deposit.id)} onOpen={onOpenDeposit} />
-                )
-              )}
-            </div>
-          )}
+            );
+          })}
+        </div>
+      ) : (
+        flat.length > 0 && (
+          <div className="mt-3 divide-y divide-otto-divider overflow-hidden rounded-2xl bg-otto-surface">
+            {flat.map((row) =>
+              row.kind === "account" ? (
+                <AccountHolding key={row.account.id} item={row.account} prefs={prefs} rate={rate} duplicate={duplicates.has(row.account.id)} onOpen={onOpenAccount} />
+              ) : (
+                <DepositHolding key={row.deposit.id} item={row.deposit} prefs={prefs} rate={rate} duplicate={duplicates.has(row.deposit.id)} onOpen={onOpenDeposit} />
+              )
+            )}
+          </div>
+        )
+      )}
     </section>
   );
 }
@@ -598,16 +627,16 @@ function HoldingsTotal({
   const worth = netWorth(accounts, deposits, shown, rate);
   const count = accounts.length + deposits.filter((item) => !item.closed).length;
   return (
-    <div className="mt-4 rounded-2xl bg-otto-surface px-4 py-4 text-center">
-      <div className="text-[28px] font-black">{worth.total == null ? "—" : moneyWhole(worth.total, shown)}</div>
-      <p className="mt-1 text-[12px] text-otto-text-dim">
+    <div>
+      <div className={EYEBROW}>Total</div>
+      <div className="mt-0.5 text-[28px] font-black leading-tight">{worth.total == null ? "—" : moneyWhole(worth.total, shown)}</div>
+      <p className="text-[12px] text-otto-text-dim">
         {count} open {count === 1 ? "holding" : "holdings"}
       </p>
       <FallbackRateNote show={fallback} onOpen={onOpenSettings} />
     </div>
   );
 }
-
 function GroupHeading({
   label,
   accounts,
@@ -625,8 +654,8 @@ function GroupHeading({
   const worth = netWorth(accounts, deposits, shown, rate);
   const owed = accounts.some((item) => accountBucket(item.kind) === "liabilities");
   return (
-    <div className="mb-2 flex items-baseline justify-between gap-3">
-      <p className="text-[13px] font-bold">{label}</p>
+    <div className="flex items-baseline justify-between gap-3 px-4 pb-2 pt-4">
+      <p className="text-[15px] font-extrabold">{label}</p>
       <p className={`text-[13px] font-bold tabular-nums ${owed ? "text-otto-red" : ""}`}>
         {worth.total == null ? "—" : moneyWhole(worth.total, shown)}
       </p>
@@ -741,7 +770,7 @@ function HoldingRow({
   onClick: () => void;
 }) {
   return (
-    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 rounded-2xl bg-otto-surface px-3 py-3 text-left">
+    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-otto-surface-raise/60">
       <HoldingMark label={mark} tone={tone} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] font-extrabold">{title}</span>
@@ -908,10 +937,9 @@ function BanksSettings({
         eyebrow="Banks preferences"
         description="Choose display currency, transfer data, and manage saved accounts."
       />
-      <div className="mt-5">
-        <OttoPreferencesEntry />
-      </div>
-      <div className="mt-3 space-y-3">
+      <div className="mt-5 grid items-start gap-5 desk:grid-cols-2">
+        <div>
+          <p className={`mb-2 px-1 ${EYEBROW}`}>Currency</p>
         <div className="rounded-2xl bg-otto-surface p-4">
           <ChoiceRow
             label="Preferred currency"
@@ -990,6 +1018,17 @@ function BanksSettings({
             </form>
           )}
         </div>
+        </div>
+        <div className="space-y-5">
+          <div>
+            <p className={`mb-2 px-1 ${EYEBROW}`}>Display and security</p>
+            <div className="[&>div]:mb-0">
+              <OttoPreferencesEntry />
+            </div>
+          </div>
+          <div>
+            <p className={`mb-2 px-1 ${EYEBROW}`}>Data</p>
+            <div className="space-y-3">
         <div className="overflow-hidden rounded-2xl bg-otto-surface">
           <DataTransferRow detail="Workbook or CSV" onClick={() => setTransferOpen(true)} />
         </div>
@@ -1036,6 +1075,9 @@ function BanksSettings({
           )}
         </DataTransferCard>
         {clearNote && <p className="text-[13px] text-otto-text-dim">{clearNote}</p>}
+            </div>
+          </div>
+        </div>
       </div>
       {transferOpen && (
         <SettingsDetailScreen title="Import & export" eyebrow="Banks data" onClose={() => setTransferOpen(false)}>
@@ -1873,6 +1915,14 @@ function csv(value: string | number) {
   const text = String(value);
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
+
+
+
+
+
+
+
+
 
 
 

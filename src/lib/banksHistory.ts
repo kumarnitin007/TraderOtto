@@ -11,6 +11,8 @@ export type BalanceChange = {
   before: number;
   after: number;
   recordedOn: string;
+  /** A card or loan: a higher balance means more owed. */
+  liability: boolean;
 };
 
 export type HoldingBucket = "cash" | "deposits" | "investments" | "liabilities";
@@ -203,6 +205,7 @@ export function balanceChanges(
       before: previous.amount,
       after: latest.amount,
       recordedOn: latest.recordedOn,
+      liability: holding.liability,
     });
   }
   return changes.sort((left, right) => right.recordedOn.localeCompare(left.recordedOn) || left.title.localeCompare(right.title));
@@ -270,3 +273,4 @@ export function holdingHistory(
   }
   return entries;
 }
+

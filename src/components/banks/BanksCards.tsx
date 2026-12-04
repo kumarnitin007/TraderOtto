@@ -441,3 +441,23 @@ export function FallbackRateNote({ show, onOpen }: { show: boolean; onOpen?: () 
     </p>
   );
 }
+
+export function CurrencyChips({ value, onChange }: { value: BankCurrency; onChange: (currency: BankCurrency) => void }) {
+  return (
+    <div className="flex gap-1.5" role="group" aria-label="Show totals in">
+      {(["USD", "INR"] as const).map((currency) => (
+        <button
+          key={currency}
+          type="button"
+          onClick={() => onChange(currency)}
+          aria-pressed={value === currency}
+          className={`rounded-full px-3 py-1.5 text-[12px] font-bold ${
+            value === currency ? "bg-otto-text text-otto-bg" : "bg-otto-surface text-otto-text-dim"
+          }`}
+        >
+          {currency}
+        </button>
+      ))}
+    </div>
+  );
+}

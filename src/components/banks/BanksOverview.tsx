@@ -1,10 +1,12 @@
 ﻿"use client";
 
+import { useState } from "react";
 import { Check } from "lucide-react";
 import {
   AddButton,
   AllocationBar,
   CARD,
+  CurrencyChips,
   DepositLadderCard,
   EYEBROW,
   FallbackRateNote,
@@ -102,23 +104,7 @@ export function BanksOverview({
   const pendingTotal = pending.reduce((sum, row) => sum + (row.bill.amount ?? 0), 0);
   const barTotal = assets + owed;
 
-  const chips = multi && (
-    <div className="flex gap-1.5" role="group" aria-label="Show totals in">
-      {(["USD", "INR"] as const).map((currency) => (
-        <button
-          key={currency}
-          type="button"
-          onClick={() => onPrefs({ ...prefs, home: currency })}
-          aria-pressed={shown === currency}
-          className={`rounded-full px-3 py-1.5 text-[12px] font-bold ${
-            shown === currency ? "bg-otto-text text-otto-bg" : "bg-otto-surface text-otto-text-dim"
-          }`}
-        >
-          {currency}
-        </button>
-      ))}
-    </div>
-  );
+  const chips = multi && <CurrencyChips value={shown} onChange={(home) => onPrefs({ ...prefs, home })} />;
 
   return (
     <section>
@@ -329,9 +315,14 @@ function Tile({ label, value, detail, alert }: { label: string; value: string; d
   );
 }
 
+export type BillSummary = { id: string; name: string; amount: number | null; note?: string };
+type BillsView = "pending" | "paid" | "all";
+
 export function BanksBills({
   pending,
+  noDue,
   paid,
+  later,
   loading,
   error,
   readonly,
@@ -339,73 +330,149 @@ export function BanksBills({
   onUndoBill,
 }: {
   pending: PendingBill[];
-  paid: { id: string; name: string; amount: number | null }[];
+  noDue: PendingBill[];
+  paid: BillSummary[];
+  later: BillSummary[];
   loading: boolean;
   error: string;
   readonly: boolean;
   onPayBill: (id: string) => void;
   onUndoBill: (id: string) => void;
 }) {
-  const total = pending.reduce((sum, row) => sum + (row.bill.amount ?? 0), 0);
+  const [view, setView] = useState<BillsView>("pending");
+  const unpaid = [...pending, ...noDue];
+  const dueTotal = unpaid.reduce((sum, row) => sum + (row.bill.amount ?? 0), 0);
+  const paidTotal = paid.reduce((sum, row) => sum + (row.amount ?? 0), 0);
+  const showPending = view !== "paid";
+  const showPaid = view !== "pending";
+  const nothing = unpaid.length === 0 && paid.length === 0 && later.length === 0;
   return (
     <section>
-      <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Bills</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Bills</h1>
+        <div className="flex gap-1.5" role="group" aria-label="Show bills">
+          {(["pending", "paid", "all"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setView(id)}
+              aria-pressed={view === id}
+              className={`rounded-full px-3 py-1.5 text-[12px] font-bold capitalize ${
+                view === id ? "bg-otto-text text-otto-bg" : "bg-otto-surface text-otto-text-dim"
+              }`}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
+      </div>
       <p className="mt-1 text-[12.5px] text-otto-text-dim">This month&apos;s bills from Life. Add or edit them there.</p>
       {error && <p className="mt-3 rounded-xl bg-otto-red-soft px-3.5 py-3 text-[12px] text-otto-red">{error}</p>}
-      <div className="mt-4 grid grid-cols-2 gap-3">
-        <Tile label="Due this month" value={moneyWhole(total, "USD")} detail="unpaid" />
-        <Tile label="Unpaid" value={String(pending.length)} detail={pending.length === 1 ? "bill" : "bills"} alert={pending.length > 0} />
+      <div className="mt-4 grid grid-cols-2 gap-3 desk:grid-cols-3">
+        <Tile label="Due this month" value={moneyWhole(dueTotal, "USD")} detail="unpaid" />
+        <Tile label="Unpaid" value={String(unpaid.length)} detail={unpaid.length === 1 ? "bill" : "bills"} alert={unpaid.length > 0} />
+        <Tile label="Paid" value={moneyWhole(paidTotal, "USD")} detail={`${paid.length} ${paid.length === 1 ? "bill" : "bills"} this month`} />
       </div>
-      <p className={`mb-2 mt-5 ${EYEBROW}`}>Pending</p>
-      {pending.length === 0 && (
-        <p className={`${CARD} px-4 py-5 text-[13px] text-otto-text-dim`}>
-          {loading ? "Loading bills…" : "Nothing unpaid this month."}
+      {nothing && (
+        <p className={`${CARD} mt-3 px-4 py-5 text-[13px] text-otto-text-dim`}>
+          {loading ? "Loading bills…" : "No bills yet. Add them in Life and they show up here."}
         </p>
       )}
-      <div className="space-y-2">
-        {pending.map(({ bill, label, days }) => (
-          <div key={bill.id} className={`${CARD} flex items-center gap-3 px-4 py-3`}>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[15px] font-extrabold">{bill.name}</span>
-              <span className={`block text-[12px] ${days < 0 ? "text-otto-red" : "text-otto-text-dim"}`}>{label}</span>
-            </span>
-            <span className="shrink-0 text-[15px] font-bold tabular-nums">{bill.amount == null ? "—" : money(bill.amount, "USD")}</span>
-            <button
-              type="button"
-              disabled={readonly}
-              onClick={() => onPayBill(bill.id)}
-              aria-label={`Mark ${bill.name} paid`}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-otto-bg text-otto-text-dim hover:text-otto-green disabled:opacity-40"
-            >
-              <Check size={16} />
-            </button>
-          </div>
-        ))}
+      <div className="mt-3 grid items-start gap-3 desk:grid-cols-2">
+        {showPending && noDue.length > 0 && (
+          <SectionCard title="Needs a due date" aside={`${noDue.length}`}>
+            <div className="divide-y divide-otto-divider">
+              {noDue.map(({ bill, label }) => (
+                <BillRow key={bill.id} name={bill.name} amount={bill.amount} note={label} readonly={readonly} onPay={() => onPayBill(bill.id)} />
+              ))}
+            </div>
+          </SectionCard>
+        )}
+        {showPending && (pending.length > 0 || (noDue.length === 0 && !nothing)) && (
+          <SectionCard title="Due this month" aside={pending.length ? `${pending.length} · ${moneyWhole(pending.reduce((sum, row) => sum + (row.bill.amount ?? 0), 0), "USD")}` : undefined}>
+            {pending.length === 0 && <p className="text-[13px] text-otto-text-dim">Nothing unpaid this month.</p>}
+            <div className="divide-y divide-otto-divider">
+              {pending.map(({ bill, label, days }) => (
+                <BillRow key={bill.id} name={bill.name} amount={bill.amount} note={label} late={days < 0} readonly={readonly} onPay={() => onPayBill(bill.id)} />
+              ))}
+            </div>
+          </SectionCard>
+        )}
+        {showPaid && (paid.length > 0 || view === "paid") && (
+          <SectionCard title="Paid this month" aside={paid.length ? moneyWhole(paidTotal, "USD") : undefined}>
+            {paid.length === 0 && <p className="text-[13px] text-otto-text-dim">Nothing marked paid yet this month.</p>}
+            <div className="divide-y divide-otto-divider">
+              {paid.map((bill) => (
+                <div key={bill.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-otto-text-dim">{bill.name}</span>
+                  <span className="shrink-0 text-[14px] font-bold tabular-nums text-otto-text-dim">
+                    {bill.amount == null ? "—" : money(bill.amount, "USD")}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onUndoBill(bill.id)}
+                    className="shrink-0 rounded-full bg-otto-bg px-2.5 py-1 text-[11px] font-bold text-otto-text-dim disabled:opacity-40"
+                  >
+                    Undo
+                  </button>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+        )}
+        {view === "all" && later.length > 0 && (
+          <SectionCard title="Not due this month" aside={`${later.length}`}>
+            <div className="divide-y divide-otto-divider">
+              {later.map((bill) => (
+                <div key={bill.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-extrabold">{bill.name}</span>
+                    {bill.note && <span className="block truncate text-[11.5px] text-otto-text-dim">{bill.note}</span>}
+                  </span>
+                  <span className="shrink-0 text-[14px] font-bold tabular-nums">{bill.amount == null ? "—" : money(bill.amount, "USD")}</span>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+        )}
       </div>
-      {paid.length > 0 && (
-        <>
-          <p className={`mb-2 mt-5 ${EYEBROW}`}>Paid this month</p>
-          <div className="space-y-2">
-            {paid.map((bill) => (
-              <div key={bill.id} className={`${CARD} flex items-center gap-3 px-4 py-3`}>
-                <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-otto-text-dim">{bill.name}</span>
-                <span className="shrink-0 text-[14px] font-bold tabular-nums text-otto-text-dim">
-                  {bill.amount == null ? "—" : money(bill.amount, "USD")}
-                </span>
-                <button
-                  type="button"
-                  disabled={readonly}
-                  onClick={() => onUndoBill(bill.id)}
-                  className="shrink-0 rounded-full bg-otto-bg px-2.5 py-1 text-[11px] font-bold text-otto-text-dim disabled:opacity-40"
-                >
-                  Undo
-                </button>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
     </section>
+  );
+}
+
+function BillRow({
+  name,
+  amount,
+  note,
+  late,
+  readonly,
+  onPay,
+}: {
+  name: string;
+  amount: number | null;
+  note: string;
+  late?: boolean;
+  readonly: boolean;
+  onPay: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] font-extrabold">{name}</span>
+        <span className={`block truncate text-[11.5px] ${late ? "text-otto-red" : "text-otto-text-dim"}`}>{note}</span>
+      </span>
+      <span className="shrink-0 text-[14px] font-bold tabular-nums">{amount == null ? "—" : money(amount, "USD")}</span>
+      <button
+        type="button"
+        disabled={readonly}
+        onClick={onPay}
+        aria-label={`Mark ${name} paid`}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-otto-bg text-otto-text-dim hover:text-otto-green disabled:opacity-40"
+      >
+        <Check size={16} />
+      </button>
+    </div>
   );
 }
 
