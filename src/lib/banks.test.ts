@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bankFocus, daysUntil, displayCurrency, duplicateHoldingIds, FALLBACK_INR_PER_USD, inrPerUsdFromRatePayload, moneyWhole, nativeTotal, netWorth, nextPayoutOn, sortHoldings, toHome, totalsRate } from "@/lib/banks";
+import { attentionSummary, bankFocus, maturingSoon, daysUntil, displayCurrency, duplicateHoldingIds, FALLBACK_INR_PER_USD, inrPerUsdFromRatePayload, moneyWhole, nativeTotal, netWorth, nextPayoutOn, sortHoldings, toHome, totalsRate } from "@/lib/banks";
 import type { BankAccount, BankDeposit } from "@/types/bank";
 
 function account(patch: Partial<BankAccount>): BankAccount {
@@ -174,5 +174,29 @@ describe("banks", () => {
     expect(inrPerUsdFromRatePayload({ rates: {} })).toBeNull();
     expect(moneyWhole(112233000, "INR")).toBe("₹11,22,33,000");
     expect(moneyWhole(1111222, "USD")).toBe("$1,111,222");
+  });
+});
+
+describe("banks overview helpers", () => {
+  const today = new Date(2026, 8, 29);
+
+  it("finds deposits maturing soon, including matured ones that are still open", () => {
+    const rows = [
+      deposit({ id: "past", maturesOn: "2026-09-01" }),
+      deposit({ id: "soon", maturesOn: "2026-10-15" }),
+      deposit({ id: "far", maturesOn: "2027-06-01" }),
+      deposit({ id: "closed", maturesOn: "2026-09-01", closed: true }),
+    ];
+    expect(maturingSoon(rows, 45, today).map((item) => item.id)).toEqual(["past", "soon"]);
+  });
+
+  it("summarises matured deposits and duplicates", () => {
+    const rows = [deposit({ id: "past", maturesOn: "2026-09-01" })];
+    expect(attentionSummary([], rows, today)).toEqual({ count: 1, detail: "1 matured deposit" });
+    expect(attentionSummary([account({ id: "x" }), account({ id: "y" })], [], today)).toEqual({
+      count: 2,
+      detail: "2 possible duplicates",
+    });
+    expect(attentionSummary([], [], today)).toEqual({ count: 0, detail: "All clear" });
   });
 });

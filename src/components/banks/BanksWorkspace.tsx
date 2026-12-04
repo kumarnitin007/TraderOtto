@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -13,7 +13,7 @@ import {
   Maximize2,
   MoreHorizontal,
   Pencil,
-  Plus,
+  Receipt,
   Settings,
   Trash2,
   Upload,
@@ -21,7 +21,9 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { AddButton, FallbackRateNote, HoldingHistoryCard } from "@/components/banks/BanksCards";
 import { BanksActivity, BanksPerformance } from "@/components/banks/BanksInsights";
+import { BanksBills, BanksOverview } from "@/components/banks/BanksOverview";
 import { OttoPreferencesEntry } from "@/components/settings/OttoPreferences";
 import {
   SettingsDetailScreen,
@@ -36,13 +38,13 @@ import {
 } from "@/components/settings/DataTransferPrimitives";
 import { ActionSheet, SheetAction } from "@/components/ui/ActionSheet";
 import { useBanks } from "@/hooks/useBanks";
+import { useBills } from "@/hooks/useBills";
 import { ModuleNav } from "@/components/nav/ModuleNav";
 import { useScreenOption } from "@/hooks/useScreenOption";
 import {
   ACCOUNT_KIND_LABEL,
   DEPOSIT_TREATMENT,
   accountBucket,
-  bankFocus,
   countryFromCurrency,
   daysUntil,
   depositReference,
@@ -55,7 +57,6 @@ import {
   maturityOutlook,
   money,
   moneyWhole,
-  nativeTotal,
   netWorth,
   notesWithDepositReference,
   sortHoldings,
@@ -63,7 +64,6 @@ import {
   totalsRate,
   usesMultipleCurrencies,
   type HoldingSort,
-  type WorthBuckets,
 } from "@/lib/banks";
 import {
   BANKS_PREFERENCES_EVENT,
@@ -72,6 +72,8 @@ import {
   type BanksPreferences,
 } from "@/lib/banksPreferences";
 import { accountMatchKey, depositMatchKey, ottoSheets, parseBankSheets, planBankImport, type ParsedTransfer } from "@/lib/banksTransfer";
+import { holdingHistory } from "@/lib/banksHistory";
+import { billStatus, monthKey, pendingBills } from "@/lib/bills";
 import { fmtDate } from "@/lib/pnl";
 import {
   ACCOUNT_KINDS,
@@ -84,17 +86,19 @@ import {
   type BankCurrency,
   type BankDeposit,
   type BankDepositInput,
+  type BankSnapshot,
   type DepositPayout,
   type DepositRenew,
 } from "@/types/bank";
 
-type BanksTab = "overview" | "holdings" | "activity" | "performance" | "settings";
+type BanksTab = "overview" | "holdings" | "bills" | "activity" | "performance" | "settings";
 type HoldingRef = { kind: "account"; id: string } | { kind: "deposit"; id: string };
 type EditorState = { kind: "account" | "deposit"; id?: string };
 
 const TABS: { id: BanksTab; label: string; icon: LucideIcon }[] = [
   { id: "overview", label: "Overview", icon: Wallet },
   { id: "holdings", label: "Holdings", icon: Landmark },
+  { id: "bills", label: "Bills", icon: Receipt },
   { id: "activity", label: "Activity", icon: Bell },
   { id: "performance", label: "Performance", icon: BarChart3 },
   { id: "settings", label: "Settings", icon: Settings },
@@ -146,6 +150,7 @@ const EMPTY_DEPOSIT: BankDepositInput = {
 
 export function BanksWorkspace() {
   const banks = useBanks();
+  const lifeBills = useBills();
   const [tab, setTab] = useScreenOption("banksTab");
   const [prefs, setPrefs] = useState<BanksPreferences>({ home: "USD", inrPerUsd: null });
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -167,6 +172,24 @@ export function BanksWorkspace() {
   function savePrefs(next: BanksPreferences) {
     setPrefs(next);
     writeBanksPreferences(next);
+  }
+
+  const today = new Date();
+  const pending = pendingBills(lifeBills.bills, today);
+  const paidBills = lifeBills.bills.filter((bill) => {
+    const status = billStatus(bill, today);
+    return status.active && status.paid;
+  });
+
+  async function setBillPaid(id: string, paid: boolean) {
+    const bill = lifeBills.bills.find((item) => item.id === id);
+    if (!bill) return;
+    setNotice("");
+    try {
+      await lifeBills.save({ ...bill, paidMonth: paid ? monthKey(today) : null }, bill.id);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : "Could not update this bill.");
+    }
   }
 
   function openDetail(ref: HoldingRef) {
@@ -214,18 +237,36 @@ export function BanksWorkspace() {
   const editingDeposit = editor?.kind === "deposit" && editor.id ? banks.deposits.find((item) => item.id === editor.id) ?? null : null;
 
   return (
-    <div className="mx-auto max-w-[720px] pb-28">
+    <div className={`mx-auto max-w-[720px] pb-28 ${tab === "overview" ? "desk:max-w-none" : ""}`}>
       {banks.error && <p className="mb-3 rounded-xl bg-otto-red-soft px-3.5 py-3 text-[12px] text-otto-red">{banks.error}</p>}
       {notice && <p className="mb-3 rounded-xl bg-otto-red-soft px-3.5 py-3 text-[12px] text-otto-red">{notice}</p>}
       {tab === "overview" && (
-        <Overview
+        <BanksOverview
           accounts={banks.accounts}
           deposits={banks.deposits}
+          snapshots={banks.snapshots}
           prefs={prefs}
           loading={banks.loading}
+          pending={pending}
+          billsError={lifeBills.error}
+          onPrefs={savePrefs}
           onAdd={() => openEditor({ kind: "account" })}
+          onOpenAccount={(id) => setSheet({ kind: "account", id })}
           onOpenDeposit={(id) => openDetail({ kind: "deposit", id })}
           onOpenSettings={() => setTab("settings")}
+          onOpenBills={() => setTab("bills")}
+          onPayBill={(id) => void setBillPaid(id, true)}
+        />
+      )}
+      {tab === "bills" && (
+        <BanksBills
+          pending={pending}
+          paid={paidBills.map((bill) => ({ id: bill.id, name: bill.name, amount: bill.amount }))}
+          loading={lifeBills.loading}
+          error={lifeBills.error}
+          readonly={lifeBills.readonly}
+          onPayBill={(id) => void setBillPaid(id, true)}
+          onUndoBill={(id) => void setBillPaid(id, false)}
         />
       )}
       {tab === "holdings" && (
@@ -280,7 +321,7 @@ export function BanksWorkspace() {
           }}
         />
       )}
-      <ModuleNav workspace="banks" label="Banks navigation" items={TABS} active={tab} onSelect={setTab} />
+      <ModuleNav workspace="banks" label="Banks navigation" items={TABS.map((item) => (item.id === "bills" ? { ...item, badge: pending.length } : item))} active={tab} onSelect={setTab} />
 
       {sheetAccount && (
         <ActionSheet
@@ -400,6 +441,7 @@ export function BanksWorkspace() {
       {detailAccount && (
         <AccountDetail
           account={detailAccount}
+          snapshots={banks.snapshots}
           onClose={() => setDetail(null)}
           onEdit={() => openEditor({ kind: "account", id: detailAccount.id })}
         />
@@ -407,6 +449,7 @@ export function BanksWorkspace() {
       {detailDeposit && (
         <DepositDetail
           deposit={detailDeposit}
+          snapshots={banks.snapshots}
           onClose={() => setDetail(null)}
           onEdit={() => openEditor({ kind: "deposit", id: detailDeposit.id })}
         />
@@ -425,80 +468,6 @@ export function BanksWorkspace() {
         />
       )}
     </div>
-  );
-}
-
-function Overview({
-  accounts,
-  deposits,
-  prefs,
-  loading,
-  onAdd,
-  onOpenDeposit,
-  onOpenSettings,
-}: {
-  accounts: BankAccount[];
-  deposits: BankDeposit[];
-  prefs: BanksPreferences;
-  loading: boolean;
-  onAdd: () => void;
-  onOpenDeposit: (id: string) => void;
-  onOpenSettings: () => void;
-}) {
-  const multi = usesMultipleCurrencies(accounts, deposits);
-  const { rate, fallback } = totalsRate(accounts, deposits, prefs.inrPerUsd);
-  const shown = displayCurrency(accounts, deposits, prefs.home);
-  const worth = netWorth(accounts, deposits, shown, rate);
-  const focus = bankFocus(deposits).slice(0, 6);
-  const empty = accounts.length === 0 && deposits.length === 0;
-
-  return (
-    <section>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Net worth</h1>
-        <AddButton onClick={onAdd} />
-      </div>
-      <div className="mt-4 rounded-2xl bg-otto-surface px-4 py-4">
-        <WorthSplit worth={worth} currency={shown} />
-        {multi && !fallback && prefs.inrPerUsd && (
-          <p className="mt-1 text-center text-[12px] text-otto-text-dim">Combined at 1 USD = {prefs.inrPerUsd} INR</p>
-        )}
-        <FallbackRateNote show={fallback} onOpen={onOpenSettings} />
-      </div>
-      {multi && (
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          {(["USD", "INR"] as const).map((currency) => (
-            <div key={currency} className="rounded-2xl bg-otto-surface px-3 py-3">
-              <div className="text-[12px] font-bold">{currency}</div>
-              <div className="mt-1 text-[16px] font-extrabold">{moneyWhole(nativeTotal(accounts, deposits, currency), currency)}</div>
-            </div>
-          ))}
-        </div>
-      )}
-      <p className="mb-2 mt-5 text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">Coming up</p>
-      {focus.length === 0 && (
-        <p className="rounded-2xl bg-otto-surface px-4 py-5 text-[13px] text-otto-text-dim">
-          {loading
-            ? "Loading accounts…"
-            : empty
-              ? "Add an account or a deposit. Maturity and interest dates show up here."
-              : "Nothing matures in the next 45 days, and no interest is due in the next 3 weeks."}
-        </p>
-      )}
-      <div className="space-y-2">
-        {focus.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onOpenDeposit(item.depositId)}
-            className="block w-full rounded-2xl bg-otto-surface px-4 py-3 text-left"
-          >
-            <span className="block truncate text-[15px] font-extrabold">{item.title}</span>
-            <span className="mt-0.5 block text-[12px] text-otto-text-dim">{item.detail}</span>
-          </button>
-        ))}
-      </div>
-    </section>
   );
 }
 
@@ -639,23 +608,6 @@ function HoldingsTotal({
   );
 }
 
-function FallbackRateNote({ show, onOpen }: { show: boolean; onOpen?: () => void }) {
-  if (!show) return null;
-  return (
-    <p className="mt-2 text-center text-[11px] leading-snug text-otto-text-dim">
-      Using 1 USD = {FALLBACK_INR_PER_USD} INR until you save a rate{" "}
-      {onOpen ? (
-        <button type="button" onClick={onOpen} className="font-bold text-otto-amber">
-          in Settings
-        </button>
-      ) : (
-        "in Settings"
-      )}
-      .
-    </p>
-  );
-}
-
 function GroupHeading({
   label,
   accounts,
@@ -678,39 +630,6 @@ function GroupHeading({
       <p className={`text-[13px] font-bold tabular-nums ${owed ? "text-otto-red" : ""}`}>
         {worth.total == null ? "—" : moneyWhole(worth.total, shown)}
       </p>
-    </div>
-  );
-}
-
-function WorthSplit({ worth, currency, caption }: { worth: WorthBuckets; currency: BankCurrency; caption?: string }) {
-  const assets = worth.cash + worth.deposits + worth.investments;
-  const owed = worth.liabilities;
-  if (assets > 0 && owed > 0) {
-    return (
-      <div>
-        <div className="flex items-end justify-between gap-2">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">Assets</div>
-            <div className="mt-0.5 text-[20px] font-black">{moneyWhole(assets, currency)}</div>
-          </div>
-          <span className="pb-1 text-[18px] font-bold text-otto-text-faint">−</span>
-          <div className="text-right">
-            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">Liabilities</div>
-            <div className="mt-0.5 text-[20px] font-black">{moneyWhole(owed, currency)}</div>
-          </div>
-        </div>
-        <div className="mt-3 border-t border-otto-divider pt-3 text-center">
-          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">Net</div>
-          <div className="mt-0.5 text-[28px] font-black">{worth.total == null ? "—" : moneyWhole(worth.total, currency)}</div>
-        </div>
-      </div>
-    );
-  }
-  const amount = owed > 0 ? -owed : assets > 0 ? assets : worth.total;
-  return (
-    <div className="text-center">
-      {caption && <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">{caption}</div>}
-      <div className="mt-1 text-[28px] font-black">{amount == null ? "—" : moneyWhole(amount, currency)}</div>
     </div>
   );
 }
@@ -927,14 +846,6 @@ function FilterChip({ label, active, onClick }: { label: string; active: boolean
       className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${active ? "bg-otto-text text-otto-bg" : "bg-otto-surface text-otto-text-dim"}`}
     >
       {label}
-    </button>
-  );
-}
-
-function AddButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} aria-label="Add" className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-green text-black">
-      <Plus size={18} />
     </button>
   );
 }
@@ -1510,10 +1421,12 @@ function DepositForm({
 
 function AccountDetail({
   account,
+  snapshots,
   onClose,
   onEdit,
 }: {
   account: BankAccount;
+  snapshots: BankSnapshot[];
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -1560,6 +1473,12 @@ function AccountDetail({
           </>
         )}
       </div>
+      <HoldingHistoryCard
+        entries={holdingHistory(snapshots, "account", account.id)}
+        currency={account.currency}
+        liability={accountBucket(account.kind) === "liabilities"}
+        label="account"
+      />
       {account.kind === "trading" && (
         <p className="mt-4 text-[13px] leading-relaxed text-otto-text-dim">Day-to-day trades stay in Trader. This figure is only for net worth.</p>
       )}
@@ -1570,10 +1489,12 @@ function AccountDetail({
 
 function DepositDetail({
   deposit,
+  snapshots,
   onClose,
   onEdit,
 }: {
   deposit: BankDeposit;
+  snapshots: BankSnapshot[];
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -1634,6 +1555,11 @@ function DepositDetail({
           </>
         )}
       </div>
+      <HoldingHistoryCard
+        entries={holdingHistory(snapshots, "deposit", deposit.id)}
+        currency={deposit.currency}
+        label="deposit"
+      />
       <p className="mt-4 text-[13px] leading-relaxed text-otto-text-dim">{treatment.lockIn}</p>
       {deposit.kind === "rd" && (
         <p className="mt-2 text-[13px] leading-relaxed text-otto-text-dim">Principal is the amount saved so far, not the maturity value.</p>
@@ -1947,3 +1873,8 @@ function csv(value: string | number) {
   const text = String(value);
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
+
+
+
+
+

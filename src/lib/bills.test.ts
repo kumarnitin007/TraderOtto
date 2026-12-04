@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billDueThisMonth, billWhen, dueThisMonthTotal } from "@/lib/bills";
+import { billDueThisMonth, billWhen, dueThisMonthTotal, pendingBills } from "@/lib/bills";
 import type { Bill } from "@/types/bill";
 
 function bill(patch: Partial<Bill>): Bill {
@@ -50,5 +50,17 @@ describe("bills", () => {
     const medical = bill({ frequency: "bimonthly", dueMonth: 9 });
     expect(billDueThisMonth(medical, september)).toBe(true);
     expect(billDueThisMonth(medical, new Date(2026, 9, 1))).toBe(false);
+  });
+
+  it("lists unpaid bills for this month, soonest first", () => {
+    const rows = [
+      bill({ id: "late", name: "Water", dueDay: 10 }),
+      bill({ id: "paid", name: "Power", dueDay: 12, paidMonth: "2026-09" }),
+      bill({ id: "yearly", name: "Tax", frequency: "yearly", dueMonth: 4 }),
+      bill({ id: "soon", name: "Rent", dueDay: 30 }),
+    ];
+    const pending = pendingBills(rows, september);
+    expect(pending.map((item) => item.bill.id)).toEqual(["late", "soon"]);
+    expect(pending.map((item) => item.label)).toEqual(["Overdue 19d", "Due in 1d"]);
   });
 });

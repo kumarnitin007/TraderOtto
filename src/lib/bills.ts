@@ -94,3 +94,24 @@ export function dueThisMonthTotal(bills: Bill[], today = new Date()) {
     return status.active && !status.paid ? sum + (bill.amount ?? 0) : sum;
   }, 0);
 }
+
+export type PendingBill = { bill: Bill; days: number; label: string };
+
+/** Unpaid bills that fall in this month, soonest first. */
+export function pendingBills(bills: Bill[], today = new Date()): PendingBill[] {
+  return bills
+    .map((bill) => ({ bill, status: billStatus(bill, today) }))
+    .filter(({ status }) => status.active && !status.paid)
+    .sort((left, right) => left.status.days - right.status.days || left.bill.name.localeCompare(right.bill.name))
+    .map(({ bill, status }) => ({
+      bill,
+      days: status.days,
+      label: !bill.dueSet
+        ? "No due day"
+        : status.days < 0
+          ? `Overdue ${Math.abs(status.days)}d`
+          : status.days === 0
+            ? "Due today"
+            : `Due in ${status.days}d`,
+    }));
+}

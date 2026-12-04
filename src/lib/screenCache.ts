@@ -59,7 +59,7 @@ export type ScreenOptions = {
   lifeTab: "today" | "dates" | "tasks" | "lists" | "bills" | "settings";
   lifeMilestoneWindow: MilestoneWindow;
   journalTab: "entries" | "notes" | "add" | "day" | "settings";
-  banksTab: "overview" | "holdings" | "activity" | "performance" | "settings";
+  banksTab: "overview" | "holdings" | "bills" | "activity" | "performance" | "settings";
   screensTab: string;
   screensTitle: string;
 };
@@ -143,6 +143,7 @@ function readBanksTab(value: unknown): ScreenOptions["banksTab"] {
   if (value === "settings") return "settings";
   if (value === "performance") return "performance";
   if (value === "activity") return "activity";
+  if (value === "bills") return "bills";
   if (value === "holdings" || value === "accounts" || value === "add" || value === "deposits") return "holdings";
   return "overview";
 }
@@ -264,3 +265,4 @@ export function applyDefaultSection() {
   if (options.appWorkspace === options.defaultSection) return;
   updateScreenOptions({ appWorkspace: options.defaultSection });
 }
+

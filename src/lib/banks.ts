@@ -464,3 +464,27 @@ export function depositProgress(deposit: Pick<BankDeposit, "startedOn" | "mature
   const now = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   return Math.min(1, Math.max(0, (now - start) / (end - start)));
 }
+
+/** Open deposits whose maturity falls within `within` days (matured-but-open ones count as due now). */
+export function maturingSoon(deposits: BankDeposit[], within = 45, today = new Date()) {
+  return deposits.filter((item) => {
+    if (item.closed) return false;
+    const days = daysUntil(item.maturesOn, today);
+    return days != null && days <= within;
+  });
+}
+
+/** Things worth a look: deposits past maturity that are still open, and possible duplicate entries. */
+export function attentionSummary(accounts: BankAccount[], deposits: BankDeposit[], today = new Date()) {
+  const matured = deposits.filter((item) => {
+    if (item.closed) return false;
+    const days = daysUntil(item.maturesOn, today);
+    return days != null && days < 0;
+  }).length;
+  const duplicates = duplicateHoldingIds(accounts, deposits).size;
+  const parts = [
+    matured ? `${matured} matured ${matured === 1 ? "deposit" : "deposits"}` : "",
+    duplicates ? `${duplicates} possible ${duplicates === 1 ? "duplicate" : "duplicates"}` : "",
+  ].filter(Boolean);
+  return { count: matured + duplicates, detail: parts.join(" · ") || "All clear" };
+}

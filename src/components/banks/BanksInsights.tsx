@@ -1,9 +1,21 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
-import { balanceChanges, bucketChanges, dailySeries, worthMilestone, type HoldingBucket, type WorthPoint } from "@/lib/banksHistory";
-import { bankFocus, displayCurrency, money, moneyWhole, netWorth, toHome, totalsRate } from "@/lib/banks";
-import { fmtDate, todayISO } from "@/lib/pnl";
+import {
+  AllocationBar,
+  DepositLadderCard,
+  MixRow,
+  RANGES,
+  TrendChart,
+  inRange,
+  rangeStart,
+  shareOf,
+  signedMoney,
+  type RangeId,
+} from "@/components/banks/BanksCards";
+import { balanceChanges, bucketChanges, dailySeries, worthMilestone, type HoldingBucket } from "@/lib/banksHistory";
+import { bankFocus, displayCurrency, money, moneyWhole, netWorth, totalsRate } from "@/lib/banks";
+import { fmtDate } from "@/lib/pnl";
 import type { BanksPreferences } from "@/lib/banksPreferences";
 import type { BankAccount, BankDeposit, BankSnapshot } from "@/types/bank";
 
@@ -111,20 +123,6 @@ export function BanksPerformance({
     { label: "Deposits", amount: worth.deposits, dot: "bg-otto-amber" },
     { label: "Trading", amount: worth.investments, dot: "bg-[#3d6ea8]" },
   ].filter((part) => part.amount > 0);
-  const openDeposits = deposits.filter((item) => !item.closed);
-  const rated = openDeposits.filter((item) => item.rate != null && item.principal > 0);
-  let weighted = 0;
-  let weight = 0;
-  for (const item of rated) {
-    const value = toHome(item.principal, item.currency, shown, rate) ?? item.principal;
-    weighted += value * (item.rate ?? 0);
-    weight += value;
-  }
-  const today = todayISO();
-  const ladder = openDeposits
-    .filter((item) => item.maturesOn && item.maturesOn >= today)
-    .sort((left, right) => (left.maturesOn ?? "").localeCompare(right.maturesOn ?? ""));
-  const nextMaturity = ladder[0]?.maturesOn ?? undefined;
   const changes = split
     ? (
         [
@@ -160,7 +158,7 @@ export function BanksPerformance({
         ) : (
           <p className="mt-3 text-[12px] text-otto-text-dim">Chart starts after your next update</p>
         )}
-        {points.length > 1 ? <BalanceChart points={points} currency={shown} /> : <ChartWaiting />}
+        {points.length > 1 ? <TrendChart points={points} currency={shown} /> : <ChartWaiting />}
         {series.length > 1 && (
           <div className="mt-3 grid grid-cols-4 gap-2">
             {RANGES.map((id) => (
@@ -253,7 +251,6 @@ export function BanksPerformance({
               dot="bg-otto-red"
               label="Cards and loans"
               amount={moneyWhole(-worth.liabilities, shown)}
-              share="out"
               negative
             />
           )}
@@ -275,70 +272,11 @@ export function BanksPerformance({
           </p>
         </div>
       )}
-      <div className="mt-3 rounded-2xl bg-otto-surface px-4 py-4">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[15px] font-extrabold">Deposit ladder</span>
-          <span className="text-[12px] text-otto-text-dim">{weight > 0 ? `${(weighted / weight).toFixed(2)}% weighted` : "No rates yet"}</span>
-        </div>
-        <div className="mt-3 h-0.5 rounded-full bg-otto-amber" />
-        <div className="mt-3 flex items-start justify-between gap-3">
-          <div>
-            <div className="text-[17px] font-black">{nextMaturity ? fmtLongDate(nextMaturity) : "—"}</div>
-            <div className="text-[12px] text-otto-text-dim">Next maturity</div>
-          </div>
-          <div className="text-right">
-            <div className="text-[17px] font-black">{moneyWhole(worth.deposits, shown)}</div>
-            <div className="text-[12px] text-otto-text-dim">Total deposits</div>
-          </div>
-        </div>
-        {ladder.length > 1 && (
-          <div className="mt-3 space-y-2 border-t border-otto-divider pt-3">
-            {ladder.slice(0, 4).map((item) => (
-              <div key={item.id} className="flex items-center justify-between gap-3 text-[13px]">
-                <span className="w-20 shrink-0 font-bold">{fmtLongDate(item.maturesOn!)}</span>
-                <span className="min-w-0 flex-1 truncate text-otto-text-dim">{item.nickname || item.institution}</span>
-                <span className="shrink-0 font-bold tabular-nums">
-                  {moneyWhole(toHome(item.principal, item.currency, shown, rate) ?? item.principal, toHome(item.principal, item.currency, shown, rate) == null ? item.currency : shown)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-        <p className="mt-3 border-t border-otto-divider pt-3 text-[12px] leading-snug text-otto-text-dim">
-          Weighted across deposits that have a rate. Not a forecast of interest.
-        </p>
+      <div className="mt-3">
+        <DepositLadderCard deposits={deposits} currency={shown} rate={rate} totalDeposits={worth.deposits} />
       </div>
     </section>
   );
-}
-
-type RangeId = "1W" | "1M" | "3M" | "All";
-
-const RANGES: RangeId[] = ["1W", "1M", "3M", "All"];
-
-function rangeStart(range: RangeId): string | null {
-  if (range === "All") return null;
-  const days = range === "1W" ? 7 : range === "1M" ? 30 : 90;
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return todayISO(date);
-}
-
-/** Points inside the range, starting with the balance carried in from before it. */
-function inRange(series: WorthPoint[], from: string | null): WorthPoint[] {
-  if (!from) return series;
-  const inside = series.filter((point) => point.date >= from);
-  const carried = series.filter((point) => point.date < from).at(-1);
-  if (!carried) return inside;
-  return [{ date: from, total: carried.total }, ...inside];
-}
-
-function signedMoney(amount: number, currency: BankAccount["currency"]) {
-  return `${amount > 0 ? "+" : ""}${moneyWhole(amount, currency)}`;
-}
-
-function fmtLongDate(iso: string) {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 function compactMoney(amount: number, currency: BankAccount["currency"]) {
@@ -358,45 +296,6 @@ function MilestoneCard({ milestone, currency }: { milestone: ReturnType<typeof w
     <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl bg-otto-surface px-4 py-4">
       <span className="text-[15px] font-extrabold">{title}</span>
       {streak && <span className="shrink-0 rounded-full bg-otto-green px-3 py-1 text-[12px] font-bold text-black">{streak}</span>}
-    </div>
-  );
-}
-
-function shareOf(amount: number, total: number) {
-  if (total <= 0) return "0%";
-  return `${Math.round((amount / total) * 100)}%`;
-}
-
-function MixRow({
-  dot,
-  label,
-  amount,
-  share,
-  negative,
-}: {
-  dot: string;
-  label: string;
-  amount: string;
-  share: string;
-  negative?: boolean;
-}) {
-  return (
-    <div className="flex items-center gap-2 text-[14px]">
-      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dot}`} />
-      <span className="min-w-0 flex-1 font-semibold">{label}</span>
-      <span className={`font-bold tabular-nums ${negative ? "text-otto-red" : ""}`}>{amount}</span>
-      <span className="w-10 text-right text-[12px] text-otto-text-dim">{share === "out" ? "" : share}</span>
-    </div>
-  );
-}
-
-function AllocationBar({ slices, total }: { slices: { amount: number; dot: string }[]; total: number }) {
-  if (total <= 0) return null;
-  return (
-    <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-otto-bg">
-      {slices.map((part) => (
-        <span key={part.dot} className={part.dot} style={{ width: `${(part.amount / total) * 100}%` }} />
-      ))}
     </div>
   );
 }
@@ -434,54 +333,3 @@ function Sparkline({ points }: { points: number[] }) {
   );
 }
 
-function BalanceChart({ points, currency }: { points: WorthPoint[]; currency: BankAccount["currency"] }) {
-  const [active, setActive] = useState<number | null>(null);
-  const width = 300;
-  const height = 120;
-  const { coords, d } = linePath(
-    points.map((point) => point.total),
-    width,
-    height,
-    10
-  );
-  const picked = active == null ? null : { point: points[active], at: coords[active] };
-  function pick(clientX: number, box: DOMRect) {
-    const ratio = Math.min(1, Math.max(0, (clientX - box.left) / box.width));
-    setActive(Math.round(ratio * (points.length - 1)));
-  }
-  return (
-    <div className="relative mt-4">
-      {picked && (
-        <div
-          className="pointer-events-none absolute -top-1 z-10 -translate-x-1/2 whitespace-nowrap rounded-md bg-otto-text px-2 py-1 text-[11px] font-bold text-otto-bg"
-          style={{ left: `${Math.min(85, Math.max(15, (picked.at.x / width) * 100))}%` }}
-        >
-          {fmtDate(picked.point.date)} · {moneyWhole(picked.point.total, currency)}
-        </div>
-      )}
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="h-32 w-full touch-none"
-        role="img"
-        aria-label="Total balance by day"
-        onPointerMove={(event) => pick(event.clientX, event.currentTarget.getBoundingClientRect())}
-        onPointerDown={(event) => pick(event.clientX, event.currentTarget.getBoundingClientRect())}
-        onPointerLeave={() => setActive(null)}
-      >
-        <line x1="0" x2={width} y1={height / 3} y2={height / 3} className="stroke-otto-divider" strokeWidth="1" />
-        <line x1="0" x2={width} y1={(height * 2) / 3} y2={(height * 2) / 3} className="stroke-otto-divider" strokeWidth="1" />
-        <path d={d} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="text-otto-green" />
-        {picked && (
-          <>
-            <line x1={picked.at.x} x2={picked.at.x} y1="14" y2={height} stroke="currentColor" strokeDasharray="3 3" className="text-otto-text" />
-            <circle cx={picked.at.x} cy={picked.at.y} r="5" className="fill-otto-green stroke-otto-surface" strokeWidth="2" />
-          </>
-        )}
-      </svg>
-      <div className="mt-1 flex justify-between text-[11px] text-otto-text-dim">
-        <span>{fmtDate(points[0].date)}</span>
-        <span>Today</span>
-      </div>
-    </div>
-  );
-}

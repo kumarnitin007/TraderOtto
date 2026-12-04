@@ -241,3 +241,32 @@ export function snapshotRows(accounts: BankAccount[], deposits: BankDeposit[], r
     })),
   ];
 }
+
+export type HoldingHistoryEntry = {
+  recordedOn: string;
+  amount: number;
+  currency: BankCurrency;
+  /** Difference from the previous saved balance, or null for the first one. */
+  change: number | null;
+};
+
+/** Every distinct saved balance for one holding, oldest first. Repeats of the same amount are dropped. */
+export function holdingHistory(
+  snapshots: BankSnapshot[],
+  holdingKind: "account" | "deposit",
+  holdingId: string
+): HoldingHistoryEntry[] {
+  const entries: HoldingHistoryEntry[] = [];
+  let previous: BankSnapshot | undefined;
+  for (const event of eventsFor(snapshots, holdingKind, holdingId)) {
+    if (previous && previous.amount === event.amount && previous.currency === event.currency) continue;
+    entries.push({
+      recordedOn: event.recordedOn,
+      amount: event.amount,
+      currency: event.currency,
+      change: previous && previous.currency === event.currency ? event.amount - previous.amount : null,
+    });
+    previous = event;
+  }
+  return entries;
+}

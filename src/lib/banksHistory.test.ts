@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceChanges, bucketChanges, dailySeries, growthSinceStart, worthMilestone } from "@/lib/banksHistory";
+import { balanceChanges, bucketChanges, dailySeries, growthSinceStart, holdingHistory, worthMilestone } from "@/lib/banksHistory";
 import type { BankAccount, BankDeposit, BankSnapshot } from "@/types/bank";
 
 function account(balance: number): BankAccount {
@@ -85,5 +85,20 @@ describe("bank history", () => {
       { date: "2026-10-05", total: 519_000 },
     ]);
     expect(milestone).toEqual({ newHigh: true, crossed: 500_000, weeksUp: 3 });
+  });
+
+  it("lists each distinct balance for one holding and skips repeats", () => {
+    const snapshots = [
+      shot({ amount: 100, recordedOn: "2026-09-01" }),
+      shot({ amount: 100, recordedOn: "2026-09-05" }),
+      shot({ amount: 140, recordedOn: "2026-09-10" }),
+      shot({ amount: 90, recordedOn: "2026-09-20" }),
+      shot({ holdingId: "other", amount: 7, recordedOn: "2026-09-02" }),
+    ];
+    expect(holdingHistory(snapshots, "account", "a")).toEqual([
+      { recordedOn: "2026-09-01", amount: 100, currency: "USD", change: null },
+      { recordedOn: "2026-09-10", amount: 140, currency: "USD", change: 40 },
+      { recordedOn: "2026-09-20", amount: 90, currency: "USD", change: -50 },
+    ]);
   });
 });
