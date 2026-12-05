@@ -14,7 +14,9 @@ import { buildLocalPositionInsights } from "@/lib/positionsAnalysis";
 import {
   openPositionsPrompt,
   tickerContextFromGroups,
+  type TickerContext,
 } from "@/lib/positionsPrompt";
+import type { BrokerBook } from "@/lib/brokerSummary";
 import { AiPortfolioReportViews } from "@/components/positions/AiPortfolioReportViews";
 import { AiReportHistory } from "@/components/ai/AiReportHistory";
 import { PromptPreview } from "@/components/ai/PromptPreview";
@@ -42,23 +44,35 @@ async function authorization() {
 export function PositionsSummary({
   quotes,
   marks,
+  book,
+  context: bookContext,
+  sourceNote,
+  label = "Summary",
 }: {
   quotes: Record<string, LiveQuote>;
   marks: Record<string, OptionMark>;
+  /** Positions to summarize (for example the brokers' book). Without it the journal's open trades are used. */
+  book?: Pick<BrokerBook, "trades" | "extras" | "tickers">;
+  /** Earnings and sector by ticker; defaults to what the watch lists know. */
+  context?: Record<string, TickerContext>;
+  /** One line under the counts saying where the positions came from. */
+  sourceNote?: string;
+  label?: string;
 }) {
   const { trades, readonly } = useTrades();
   const [tradeScope] = useScreenOption("tradeScope");
   const scopedTrades = useMemo(
-    () => tradesInScope(trades, tradeScope),
-    [tradeScope, trades]
+    () => book?.trades ?? tradesInScope(trades, tradeScope),
+    [book?.trades, tradeScope, trades]
   );
   const { groups } = useWatchGroups();
   const openTickers = useMemo(
     () =>
+      book?.tickers ??
       scopedTrades
         .filter((trade) => trade.status === "open")
         .map((trade) => trade.ticker),
-    [scopedTrades]
+    [book?.tickers, scopedTrades]
   );
   const { technicals, loading: technicalsLoading } =
     useTickerTechnicals(openTickers);
@@ -70,10 +84,12 @@ export function PositionsSummary({
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [aiReady, setAiReady] = useState<boolean | null>(null);
-  const context = useMemo(() => tickerContextFromGroups(groups), [groups]);
+  const groupContext = useMemo(() => tickerContextFromGroups(groups), [groups]);
+  const context = bookContext ?? groupContext;
+  const extras = book?.extras;
   const prompt = useMemo(
-    () => openPositionsPrompt(scopedTrades, quotes, marks, context, technicals),
-    [scopedTrades, quotes, marks, context, technicals]
+    () => openPositionsPrompt(scopedTrades, quotes, marks, context, technicals, extras),
+    [scopedTrades, quotes, marks, context, technicals, extras]
   );
   const currentHash = promptHash(prompt);
   const local = useMemo(
@@ -186,7 +202,7 @@ export function PositionsSummary({
         className="inline-flex items-center gap-1.5 rounded-full border border-otto-divider px-3 py-2 text-xs font-semibold text-otto-text-dim"
       >
         <FileText size={14} />
-        Summary
+        {label}
       </button>
 
       {open && (
@@ -219,6 +235,9 @@ export function PositionsSummary({
                   tone={local.totalPnl >= 0 ? "good" : "bad"}
                 />
               </div>
+              {sourceNote && (
+                <div className="mt-2 text-[11px] text-otto-text-faint">{sourceNote}</div>
+              )}
 
               <h3 className="mt-5 text-xs font-bold uppercase tracking-wider text-otto-text-faint">
                 What Otto sees

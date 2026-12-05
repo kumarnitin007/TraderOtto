@@ -9,6 +9,7 @@ import { AssignmentCashCard } from "@/components/ui/AssignmentCashCard";
 import { SummaryTile } from "@/components/performance/SummaryTile";
 import { TickerPerformance } from "@/components/performance/TickerPerformance";
 import { PerformanceAiCoach } from "@/components/performance/PerformanceAiCoach";
+import { BrokerPortfolioSummary } from "@/components/performance/BrokerPortfolioSummary";
 import {
   closedTradesInRange,
   fmtDate,
@@ -121,6 +122,7 @@ export function PerformanceList() {
             ))}
           </select>
           <PerformanceAiCoach />
+          <BrokerPortfolioSummary />
           <Tabs
             value={includeOpen ? "all" : "realized"}
             onChange={(value) => setIncludeOpen(value === "all")}

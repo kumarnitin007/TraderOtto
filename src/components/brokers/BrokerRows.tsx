@@ -16,6 +16,8 @@ import {
   type TickerGroup,
 } from "@/lib/brokerGroups";
 import { priceDiffers } from "@/lib/brokerPrices";
+import { topRisk } from "@/lib/brokerJournal";
+import { BrokerJournalContext, InsightChips, JournalPanel, RiskScore } from "@/components/brokers/BrokerJournal";
 
 /** When the brokers last delivered option marks (the last sync), shown beside option values. */
 export const OptionMarksAsOf = createContext<string | null>(null);
@@ -241,6 +243,8 @@ export function StructureDetail({
         </table>
       </div>
 
+      <JournalPanel holding={holding} />
+
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11.5px] text-otto-text-faint">
           {accountName(holding.account)} · {holding.account.name}
@@ -389,6 +393,13 @@ function tickerChips(group: TickerGroup): { key: string; tone: "shares" | "strat
   return chips;
 }
 
+/** The riskiest option position under a ticker, so a collapsed row still warns. */
+function TickerRisk({ holdings }: { holdings: Holding[] }) {
+  const insights = useContext(BrokerJournalContext)?.insights;
+  const score = insights ? topRisk(holdings, insights) : null;
+  return score == null ? null : <RiskScore score={score} />;
+}
+
 /** One ticker across every account, expandable into per-account sub-rows. */
 export function TickerRow({
   group,
@@ -428,6 +439,7 @@ export function TickerRow({
             ))}
             {group.journaled && <JournalMark state="in" />}
             {!group.journaled && group.structures.some(isUnjournaled) && <JournalMark state="missing" />}
+            <TickerRisk holdings={group.holdings} />
           </div>
           <div className="mt-0.5 truncate text-[11.5px] text-otto-text-faint">{tickerDetail(group)}</div>
         </div>
@@ -511,8 +523,9 @@ function SubStructureRow({
     <div>
       <button type="button" onClick={rowClick(onToggleStar, onToggle)} aria-expanded={open} className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
         <div className="min-w-0 flex-1 desk:flex desk:items-center desk:gap-4">
-          <div className="truncate text-[12.5px] font-semibold desk:w-[150px] desk:shrink-0">
-            {accountName(holding.account)}
+          <div className="flex min-w-0 items-center gap-1.5 desk:w-[210px] desk:shrink-0">
+            <span className="truncate text-[12.5px] font-semibold">{accountName(holding.account)}</span>
+            <InsightChips id={holding.id} />
           </div>
           <div className="truncate text-[11.5px] text-otto-text-faint">
             {s.label} · <StructureLine s={s} />
@@ -562,6 +575,7 @@ export function StructureRow({
             <span className="shrink-0 text-[15px] font-bold">{s.ticker}</span>
             <Chip tone="strategy">{structureChip(s)}</Chip>
             {holding.match ? <JournalMark state="in" /> : s.strategy ? <JournalMark state="missing" /> : null}
+            <InsightChips id={holding.id} />
           </div>
           <div className="mt-0.5 truncate text-[11.5px] text-otto-text-faint">
             <StructureLine s={s} strikes={chipStrikes(s) == null} /> · {s.contracts}x

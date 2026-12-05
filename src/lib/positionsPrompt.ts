@@ -41,6 +41,25 @@ export function tickerContextFromGroups(groups: WatchGroup[]) {
   return context;
 }
 
+export type ShareLine = {
+  ticker: string;
+  /** A label such as "A1", never the broker's account name or number. */
+  account: string;
+  qty: number;
+  price: number | null;
+  avgCost: number | null;
+};
+
+/** Extra context when the book comes from the brokers rather than the journal alone. */
+export type BookExtras = {
+  source?: "brokers";
+  /** Account label by trade id; adds an `acct` column. */
+  accountOf?: Record<string, string>;
+  shares?: ShareLine[];
+  /** Option positions that can't be a table row (for example uncovered short calls). */
+  other?: string[];
+};
+
 function num(value: number | null | undefined, digits = 2) {
   return value == null ? "" : String(Number(value.toFixed(digits)));
 }
@@ -60,7 +79,8 @@ function positionRow(
   quotes: Record<string, LiveQuote>,
   marks: Record<string, OptionMark>,
   context: Record<string, TickerContext>,
-  technicals: Record<string, TickerTechnical>
+  technicals: Record<string, TickerTechnical>,
+  accountOf?: Record<string, string>
 ) {
   const mark = marks[trade.id];
   const info = context[trade.ticker];
@@ -89,7 +109,30 @@ function positionRow(
     num(technical?.sma50),
     num(technical?.volumeRatio),
     num(technical?.vwap),
+    ...(accountOf ? [accountOf[trade.id] ?? ""] : []),
   ].join(",");
+}
+
+function brokerSections(extras: BookExtras) {
+  const shares = extras.shares ?? [];
+  const other = extras.other ?? [];
+  const lines: string[] = [];
+  if (shares.length) {
+    lines.push(
+      "Shares held (these matter for covered calls, assignment cash, and concentration; qty is shares, avg_cost and price are per share):",
+      "tkr,acct,qty,price,avg_cost",
+      ...shares.map((s) =>
+        [s.ticker, s.account, num(s.qty, 4), num(s.price), num(s.avgCost)].join(",")
+      )
+    );
+  }
+  if (other.length) {
+    lines.push(
+      "Other option positions that don't fit the table (include them in your risk view):",
+      ...other.map((line) => `- ${line}`)
+    );
+  }
+  return lines.length ? `\n${lines.join("\n")}\n` : "";
 }
 
 export function openPositionsPrompt(
@@ -97,22 +140,30 @@ export function openPositionsPrompt(
   quotes: Record<string, LiveQuote>,
   marks: Record<string, OptionMark>,
   context: Record<string, TickerContext> = {},
-  technicals: Record<string, TickerTechnical> = {}
+  technicals: Record<string, TickerTechnical> = {},
+  extras: BookExtras = {}
 ) {
   const open = trades.filter((trade) => trade.status === "open");
   const rows = open.map((trade, index) =>
-    positionRow(index, trade, quotes, marks, context, technicals)
+    positionRow(index, trade, quotes, marks, context, technicals, extras.accountOf)
   );
+  const fromBrokers = extras.source === "brokers";
 
   return `You are an options risk analyst reviewing my open book. Today is ${todayISO()}.
-
+${
+  fromBrokers
+    ? `
+Source: my live positions pulled from my brokerage accounts. Stock prices are current; mark is the broker's last option price (from the last sync). acct is an account label (A1, A2...): the same ticker in different accounts is one exposure. opened is blank when the broker doesn't report it; do not guess it.
+`
+    : ""
+}
 Conventions: prices are per share (x100 per contract). Credit strategies (PCS, CCS, IC, CC, CSP, STG) profit as the mark falls; debit strategies (PDS, CDS, LC, LP) profit as it rises. iv is decimal; volx is latest daily stock volume / prior 20-day average. earn is cached and may be stale. Blank means unknown.
 
 Codes: PCS/CCS put/call credit spread, PDS/CDS put/call debit spread, IC iron condor, CC covered call, CSP cash-secured put, STG strangle, LC long call, LP long put.
 
-id,tkr,strat,qty,p_short,p_long,c_short,c_long,exp,opened,prem,mark,spot,iv,earn,sector,sma20,sma50,volx,vwap
+id,tkr,strat,qty,p_short,p_long,c_short,c_long,exp,opened,prem,mark,spot,iv,earn,sector,sma20,sma50,volx,vwap${extras.accountOf ? ",acct" : ""}
 ${rows.length ? rows.join("\n") : "(no open positions)"}
-
+${brokerSections(extras)}
 Derive everything computable yourself and never ask me for it or restate it: DTE, unrealized P/L, capital at risk, max profit/loss, breakevens, distance to short strike, percent of credit captured, and Greeks. I already see those.
 
 Tell me only what I cannot see on this screen:

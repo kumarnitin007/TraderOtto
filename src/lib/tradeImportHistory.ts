@@ -138,3 +138,16 @@ export function markTradeImportUndone(userId: string, id: string) {
     )
   );
 }
+
+/** Drops one entry from the recent imports list. The trades it brought in are not touched. */
+export function removeTradeImport(userId: string, id: string) {
+  writeTradeImportHistory(
+    userId,
+    readTradeImportHistory(userId).filter((record) => record.id !== id)
+  );
+}
+
+/** Empties the recent imports list. The trades themselves are not touched. */
+export function clearTradeImportHistory(userId: string) {
+  writeTradeImportHistory(userId, []);
+}

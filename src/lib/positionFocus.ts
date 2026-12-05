@@ -57,12 +57,13 @@ export function positionFocus(
   trade: Trade,
   quote?: LiveQuote,
   mark?: OptionMark,
-  thresholds: PositionRiskThresholds = DEFAULT_POSITION_RISK_THRESHOLDS
+  thresholds: PositionRiskThresholds = DEFAULT_POSITION_RISK_THRESHOLDS,
+  today: string = todayISO()
 ): PositionFocus {
   const spot = quote?.price || null;
   const distancePct = shortStrikeDistancePct(trade, spot);
   const totalMs = Math.max(utc(trade.expiry) - utc(trade.openDate), 1);
-  const remainingMs = Math.max(utc(trade.expiry) - utc(todayISO()), 0);
+  const remainingMs = Math.max(utc(trade.expiry) - utc(today), 0);
   const remainingPct = Math.min(100, (remainingMs / totalMs) * 100);
   const pnl = mark ? markPnl(trade, mark.mark) : null;
   const near =

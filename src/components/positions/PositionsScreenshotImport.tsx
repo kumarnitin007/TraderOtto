@@ -5,14 +5,10 @@ import { useRouter } from "next/navigation";
 import { Camera, LoaderCircle, X } from "lucide-react";
 import { useTrades } from "@/hooks/useTrades";
 import { useNotifications } from "@/hooks/useNotifications";
-import type { LiveQuote } from "@/hooks/useLiveQuotes";
-import type { OptionMark } from "@/hooks/useOptionMarks";
 import { fmtDate, fmtMoney, realizedPnl } from "@/lib/pnl";
 import { parseRobinhoodScreenshot } from "@/lib/robinhoodScreenshot";
 import { isDuplicateClosedTrade } from "@/lib/tradeDuplicate";
 import type { ClosedTradeImport, NewTrade, Trade } from "@/types/trade";
-import { PositionsSummary } from "@/components/positions/PositionsSummary";
-
 function toOpenTrade(
   parsed: ReturnType<typeof parseRobinhoodScreenshot>
 ): NewTrade | null {
@@ -101,13 +97,7 @@ function toClosedTrade(
   };
 }
 
-export function PositionsScreenshotImport({
-  quotes,
-  marks,
-}: {
-  quotes: Record<string, LiveQuote>;
-  marks: Record<string, OptionMark>;
-}) {
+export function PositionsScreenshotImport() {
   const { trades, addTrade, addClosedTrade, readonly } = useTrades();
   const { preferences } = useNotifications();
   const router = useRouter();
@@ -244,7 +234,6 @@ export function PositionsScreenshotImport({
             }}
           />
         </label>
-        <PositionsSummary quotes={quotes} marks={marks} />
         {error && <div className="text-xs font-medium text-otto-red">{error}</div>}
       </div>
 

@@ -424,19 +424,39 @@ function ReviewGroup({
   onExpand: (fingerprint: string | null) => void;
   disabled?: boolean;
 }) {
+  // Every section starts closed; a long list (hundreds of rows) is opened only when needed.
+  const [sectionOpen, setSectionOpen] = useState(false);
   if (!items.length) return null;
+  const chosen = disabled
+    ? 0
+    : items.filter((item) => selected.has(item.candidate.sourceFingerprint)).length;
   return (
     <section className="mt-5">
-      <div className="flex items-end justify-between gap-2">
-        <div>
+      <button
+        type="button"
+        onClick={() => setSectionOpen((current) => !current)}
+        aria-expanded={sectionOpen}
+        className="flex w-full items-center justify-between gap-3 rounded-xl border border-otto-divider px-3 py-2.5 text-left"
+      >
+        <div className="min-w-0">
           <h3 className="text-sm font-bold">
             {title} <span className="text-otto-text-faint">{items.length}</span>
+            {!disabled && (
+              <span className="ml-2 text-[11px] font-semibold text-otto-text-faint">
+                {chosen} selected
+              </span>
+            )}
           </h3>
           <div className="mt-0.5 text-[10.5px] text-otto-text-faint">
             {subtitle}
           </div>
         </div>
-      </div>
+        <ChevronDown
+          size={16}
+          className={`shrink-0 text-otto-text-dim transition-transform ${sectionOpen ? "rotate-180" : ""}`}
+        />
+      </button>
+      {sectionOpen && (
       <div className="mt-2 overflow-hidden rounded-xl border border-otto-divider">
         {items.map((item) => {
           const fingerprint = item.candidate.sourceFingerprint;
@@ -476,7 +496,14 @@ function ReviewGroup({
                       : `exp ${fmtDate(item.candidate.expiry)}`}
                   </span>
                   <span className="shrink-0 text-xs font-bold">
-                    {item.candidate.status === "closed" ||
+                    {item.candidate.openingMissing && !item.openMatch ? (
+                      <span
+                        className="font-semibold text-otto-text-faint"
+                        title="The opening trade is not in this file, so profit is unknown until the earlier file is imported."
+                      >
+                        close only
+                      </span>
+                    ) : item.candidate.status === "closed" ||
                     item.openMatch?.status === "closed"
                       ? signedMoney(displayPnl(item))
                       : fmtMoney(
@@ -502,6 +529,7 @@ function ReviewGroup({
           );
         })}
       </div>
+      )}
     </section>
   );
 }

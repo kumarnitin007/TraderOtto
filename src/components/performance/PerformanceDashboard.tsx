@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { ChevronDown } from "lucide-react";
 import { PerformanceAiCoach } from "@/components/performance/PerformanceAiCoach";
+import { BrokerPortfolioSummary } from "@/components/performance/BrokerPortfolioSummary";
 import { TradeScopeToggle } from "@/components/ui/TradeScopeToggle";
 import { DuplicateTradeReview } from "@/components/performance/DuplicateTradeReview";
 import { useOptionMarks } from "@/hooks/useOptionMarks";
@@ -165,6 +166,7 @@ export function PerformanceDashboard() {
 
           <div className="mb-4 flex flex-wrap gap-2">
             <PerformanceAiCoach />
+            <BrokerPortfolioSummary />
             <div className="inline-flex rounded-full border border-otto-divider p-0.5">
               <Pill
                 active={!includeOpen}

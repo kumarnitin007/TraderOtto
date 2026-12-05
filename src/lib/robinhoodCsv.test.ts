@@ -257,4 +257,109 @@ describe("robinhood csv spreads", () => {
       },
     ]);
   });
+
+  it("pairs identical spreads opened the same day in file order instead of splitting them into single legs", () => {
+    const rows = [
+      "Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount",
+      "11/11/2026,11/11/2026,11/12/2026,CRWV,CRWV 11/20/2026 Put $35.00,STC,1,$0.04,$3.95",
+      "11/11/2026,11/11/2026,11/12/2026,CRWV,CRWV 11/20/2026 Put $40.00,BTC,1,$0.08,($8.04)",
+      "11/11/2026,11/11/2026,11/12/2026,CRWV,CRWV 11/20/2026 Put $35.00,STC,1,$0.05,$4.95",
+      "11/11/2026,11/11/2026,11/12/2026,CRWV,CRWV 11/20/2026 Put $40.00,BTC,1,$0.10,($10.04)",
+      "11/2/2026,11/2/2026,11/3/2026,CRWV,CRWV 11/20/2026 Put $35.00,BTO,1,$0.99,($99.04)",
+      "11/2/2026,11/2/2026,11/3/2026,CRWV,CRWV 11/20/2026 Put $40.00,STO,1,$1.95,$194.95",
+      "11/2/2026,11/2/2026,11/3/2026,CRWV,CRWV 11/20/2026 Put $35.00,BTO,1,$0.83,($83.04)",
+      "11/2/2026,11/2/2026,11/3/2026,CRWV,CRWV 11/20/2026 Put $40.00,STO,1,$1.67,$166.95",
+    ].join("\n");
+    const { candidates } = parseRobinhoodCsv(rows);
+    expect(candidates).toHaveLength(2);
+    for (const candidate of candidates) {
+      expect(candidate).toMatchObject({
+        strategy: "Put Credit Spread",
+        shortStrike: 40,
+        longStrike: 35,
+        status: "closed",
+        confidence: "ready",
+      });
+    }
+    const credits = candidates.map((c) => Number(c.premiumOpen.toFixed(2))).sort();
+    expect(credits).toEqual([0.84, 0.96]);
+    // Total credit is the same however the legs are paired.
+    expect(candidates.reduce((sum, c) => sum + c.premiumOpen, 0)).toBeCloseTo(1.95 - 0.99 + (1.67 - 0.83));
+  });
+
+  it("still splits an ambiguous group whose strikes differ", () => {
+    const rows = [
+      "Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount",
+      "11/2/2026,11/2/2026,11/3/2026,ABC,ABC 11/20/2026 Put $40.00,STO,1,$1.95,$194.95",
+      "11/2/2026,11/2/2026,11/3/2026,ABC,ABC 11/20/2026 Put $50.00,STO,1,$1.67,$166.95",
+      "11/2/2026,11/2/2026,11/3/2026,ABC,ABC 11/20/2026 Put $35.00,BTO,1,$0.99,($99.04)",
+      "11/2/2026,11/2/2026,11/3/2026,ABC,ABC 11/20/2026 Put $45.00,BTO,1,$0.83,($83.04)",
+    ].join("\n");
+    const { candidates } = parseRobinhoodCsv(rows);
+    expect(candidates.every((c) => c.confidence === "needs_review")).toBe(true);
+  });
+
+  const HEADER = "Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount";
+
+  it("links a long leg sold the day after its spread was assigned, instead of leaving an orphan", () => {
+    const { candidates, summary } = parseRobinhoodCsv(
+      [
+        HEADER,
+        "11/20/2026,11/20/2026,11/23/2026,HOOD,HOOD 12/11/2026 Put $70.00,STC,1,$8.00,$799.94",
+        "11/19/2026,11/19/2026,11/20/2026,HOOD,Option Expiration for HOOD 12/11/2026 Put $102.00,OASGN,1,,",
+        "10/30/2026,10/30/2026,11/2/2026,HOOD,HOOD 12/11/2026 Put $102.00,STO,1,$20.48,$2047.91",
+        "10/30/2026,10/30/2026,11/2/2026,HOOD,HOOD 12/11/2026 Put $70.00,BTO,1,$2.27,($227.04)",
+      ].join("\n")
+    );
+    expect(summary.needsReviewCount).toBe(0);
+    expect(candidates).toHaveLength(2);
+    const spread = candidates.find((c) => c.strategy === "Put Credit Spread")!;
+    const tail = candidates.find((c) => c.strategy === "Long Put")!;
+    expect(spread).toMatchObject({ closeReason: "assigned", premiumClose: 0, confidence: "ready" });
+    expect(tail).toMatchObject({
+      status: "closed",
+      shortStrike: 70,
+      premiumOpen: 0,
+      premiumClose: 8,
+      openDate: "2026-10-30",
+      closeDate: "2026-11-20",
+      confidence: "ready",
+    });
+    // The spread already nets the long leg's cost, so credit + sale proceeds is the true option cash.
+    const pnl = (c: (typeof candidates)[number]) =>
+      (c.strategy === "Long Put" ? -1 : 1) * (c.premiumOpen - (c.premiumClose ?? 0)) * c.contracts * 100;
+    expect(pnl(spread) + pnl(tail)).toBeCloseTo((20.48 - 2.27) * 100 + 800);
+  });
+
+  it("attaches an exercised long leg to its assigned spread without adding a trade", () => {
+    const { candidates, summary } = parseRobinhoodCsv(
+      [
+        HEADER,
+        "10/30/2026,10/30/2026,11/2/2026,GOOG,Option Expiration for GOOG 11/6/2026 Put $315.00,OEXCS,1S,,",
+        "10/29/2026,10/29/2026,10/30/2026,GOOG,Option Expiration for GOOG 11/6/2026 Put $325.00,OASGN,1,,",
+        "10/21/2026,10/21/2026,10/22/2026,GOOG,GOOG 11/6/2026 Put $315.00,BTO,1,$5.25,($525.04)",
+        "10/21/2026,10/21/2026,10/22/2026,GOOG,GOOG 11/6/2026 Put $325.00,STO,1,$8.85,$884.94",
+      ].join("\n")
+    );
+    expect(summary.needsReviewCount).toBe(0);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].rawEventRefs.map((ref) => ref.transCode)).toContain("OEXCS");
+  });
+
+  it("loads a close whose opening predates the file as a ready, close-only trade", () => {
+    const { candidates, summary } = parseRobinhoodCsv(
+      [HEADER, "3/11/2026,3/11/2026,3/12/2026,QQQ,QQQ 6/30/2026 Call $565.00,STC,1,$63.00,$6299.95"].join("\n")
+    );
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      strategy: "Long Call",
+      status: "closed",
+      confidence: "ready",
+      openingMissing: true,
+      premiumOpen: 0,
+    });
+    // Profit is unknown without the opening cost, so it stays out of the monthly totals.
+    expect(summary.needsReviewCount).toBe(0);
+    expect(Object.keys(summary.monthlyRealizedPnl)).toHaveLength(0);
+  });
 });

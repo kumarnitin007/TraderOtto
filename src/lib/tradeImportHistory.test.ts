@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseRobinhoodCsv, robinhoodCandidateToTradeImport } from "@/lib/robinhoodCsv";
 import {
   canUndoImport,
+  clearTradeImportHistory,
   importChangeSet,
+  readTradeImportHistory,
+  rememberTradeImport,
+  removeTradeImport,
   repairPreview,
   tradeSourceLabel,
   type TradeImportRecord,
@@ -96,5 +100,41 @@ describe("trade import history", () => {
     expect(canUndoImport([{ id: "new", undone: true }, { id: "old", undone: false }] as TradeImportRecord[], "old")).toBe(
       true
     );
+  });
+});
+
+describe("recent imports list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubBrowser() {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+    });
+    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
+  }
+  const entry = (fileName: string) => ({
+    fileName,
+    imported: 1,
+    updated: 0,
+    skipped: 0,
+    failed: 0,
+    createdIds: [],
+    before: [],
+    removed: [],
+  });
+
+  it("removes one entry or clears the whole list", () => {
+    stubBrowser();
+    const first = rememberTradeImport("u1", entry("a.csv"));
+    rememberTradeImport("u1", entry("b.csv"));
+    expect(readTradeImportHistory("u1")).toHaveLength(2);
+
+    removeTradeImport("u1", first.id);
+    expect(readTradeImportHistory("u1").map((record) => record.fileName)).toEqual(["b.csv"]);
+
+    clearTradeImportHistory("u1");
+    expect(readTradeImportHistory("u1")).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUpDown, ChevronDown, Link2, RefreshCw, SlidersHorizontal } from "lucide-react";
@@ -8,7 +8,11 @@ import { useTrades } from "@/hooks/useTrades";
 import { useBrokerPortfolio } from "@/hooks/useBrokerPortfolio";
 import { useLiveMarket } from "@/hooks/useLiveMarket";
 import { useScreenOption } from "@/hooks/useScreenOption";
-import { draftFromStructure } from "@/lib/brokerPortfolio";
+import { useNotifications } from "@/hooks/useNotifications";
+import { useOptionMarks, type OptionMark } from "@/hooks/useOptionMarks";
+import { usePositionEarnings } from "@/hooks/usePositionEarnings";
+import { useWatchGroups } from "@/hooks/useWatchGroups";
+import { buildStructures, draftFromStructure } from "@/lib/brokerPortfolio";
 import {
   BROKER_SORTS,
   buildHoldings,
@@ -44,7 +48,22 @@ import {
 import { useAccountName } from "@/hooks/useAccountName";
 import { AI_TRADE_DRAFT_KEY } from "@/lib/aiTradeDraft";
 import { fmtMoney } from "@/lib/pnl";
-import type { Trade } from "@/types/trade";
+import {
+  buildInsights,
+  matchesInsightFilter,
+  standInTrade,
+  type EarningsFor,
+} from "@/lib/brokerJournal";
+import { POSITION_FILTERS, positionFilterHint, positionFilterLabel } from "@/lib/positionFilters";
+import type { PositionFocusFilter } from "@/lib/positionFocus";
+import { DEFAULT_POSITION_RISK_THRESHOLDS } from "@/lib/premiumPace";
+import { assignmentDetail } from "@/lib/roi";
+import { BrokerJournalContext, type BrokerJournalValue } from "@/components/brokers/BrokerJournal";
+import { PositionTickerDrawer } from "@/components/positions/PositionTickerDrawer";
+import { AssignmentCashCard } from "@/components/ui/AssignmentCashCard";
+import { WatchGroupView } from "@/components/groups/WatchGroupView";
+import type { PositionRiskThresholds } from "@/types/notification";
+import type { ClosePayload, Trade } from "@/types/trade";
 
 const SCOPES: { id: HoldingScope; label: string }[] = [
   { id: "all", label: "All" },
@@ -113,8 +132,37 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
 }
 
 export function BrokerPositions() {
-  const { trades, setTradeTracked } = useTrades();
+  const { trades, setTradeTracked, closeTrade, deleteTrade } = useTrades();
   const portfolio = useBrokerPortfolio();
+  const { preferences } = useNotifications();
+  const { groups } = useWatchGroups();
+  const marks = useOptionMarks(trades);
+  // Earnings are looked up for every option underlying at the brokers, not just the journal's.
+  const brokerTrades = useMemo(
+    () =>
+      (portfolio.data?.accounts ?? [])
+        .filter((account) => !account.skipped)
+        .flatMap((account) => buildStructures(account).map((s) => standInTrade(s)))
+        .filter((trade): trade is Trade => trade != null),
+    [portfolio.data]
+  );
+  const earningsTrades = useMemo(() => [...trades, ...brokerTrades], [trades, brokerTrades]);
+  const earnings = usePositionEarnings(earningsTrades);
+  const journal = useMemo<BrokerJournalInputs>(
+    () => ({
+      marks,
+      earnings,
+      thresholds: preferences.positionRiskThresholds,
+      closeTrade,
+      deleteTrade,
+      lists: groups.map((group) => ({ id: group.id, name: group.name })),
+      renderList: (id) => {
+        const group = groups.find((g) => g.id === id);
+        return group ? <WatchGroupView group={group} /> : null;
+      },
+    }),
+    [marks, earnings, preferences.positionRiskThresholds, closeTrade, deleteTrade, groups]
+  );
   const { quotes, lastQuoteAt, trackSymbols } = useLiveMarket();
   const [waited, setWaited] = useState(false);
   useEffect(() => {
@@ -126,8 +174,22 @@ export function BrokerPositions() {
     () => ({ quotes, asOf: lastQuoteAt, waited, track }),
     [quotes, lastQuoteAt, waited, track]
   );
-  return <BrokerScreen trades={trades} setTradeTracked={setTradeTracked} prices={prices} {...portfolio} />;
+  return (
+    <BrokerScreen trades={trades} setTradeTracked={setTradeTracked} prices={prices} journal={journal} {...portfolio} />
+  );
 }
+
+/** What the journal contributes to this screen; all optional so the screen still renders with sample data. */
+export type BrokerJournalInputs = {
+  marks?: Record<string, OptionMark | undefined>;
+  earnings?: Record<string, EarningsFor | undefined>;
+  thresholds?: PositionRiskThresholds;
+  closeTrade?: (id: string, payload: ClosePayload) => Promise<unknown>;
+  deleteTrade?: (id: string) => Promise<void>;
+  /** Watch lists, shown as extra tabs beside the positions. */
+  lists?: { id: string; name: string }[];
+  renderList?: (id: string) => ReactNode;
+};
 
 /** The Brokers screen for a given portfolio; split from the data hooks so it can be rendered with sample data. */
 export function BrokerScreen({
@@ -140,12 +202,14 @@ export function BrokerScreen({
   sync,
   nextSyncAt = 0,
   prices,
+  journal,
 }: Omit<ReturnType<typeof useBrokerPortfolio>, "nextSyncAt"> & {
   trades: Trade[];
   setTradeTracked: (id: string, tracked: boolean) => Promise<void>;
   /** Epoch ms before which Fetch trades stays disabled. */
   nextSyncAt?: number;
   prices?: BrokerPrices;
+  journal?: BrokerJournalInputs;
 }) {
   const router = useRouter();
   const accountName = useAccountName();
@@ -159,6 +223,10 @@ export function BrokerScreen({
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [openStructure, setOpenStructure] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"sort" | "filters" | null>(null);
+  const [filterPrefs] = useScreenOption("positionFilters");
+  const [focus, setFocus] = useState<PositionFocusFilter>("all");
+  const [listId, setListId] = useState<string | null>(null);
+  const [drawer, setDrawer] = useState<{ trade: Trade; mark: OptionMark | null } | null>(null);
 
   const now = useNow(nextSyncAt);
   const syncWaitMs = nextSyncAt - now;
@@ -169,12 +237,18 @@ export function BrokerScreen({
 
   // Stocks are repriced from the shared Alpaca cache; options keep the broker's mark from the last sync.
   const symbols = useMemo(() => quotableSymbols(syncedAccounts), [syncedAccounts]);
+  // The risk score and strike distance need each option's underlying price too, so those are polled as well.
+  const underlyings = useMemo(
+    () => [...new Set(syncedAccounts.flatMap((a) => buildStructures(a).map((s) => s.ticker.toUpperCase())))].sort(),
+    [syncedAccounts]
+  );
+  const trackedSymbols = useMemo(() => [...new Set([...symbols, ...underlyings])].sort(), [symbols, underlyings]);
   const track = prices?.track;
   useEffect(() => {
     if (!track) return;
-    track(symbols);
+    track(trackedSymbols);
     return () => track([]);
-  }, [track, symbols]);
+  }, [track, trackedSymbols]);
   const quotes = prices?.quotes;
   const settled = Boolean(prices && (prices.waited || symbols.some((symbol) => quotes?.[symbol])));
   const accounts = useMemo(
@@ -201,8 +275,66 @@ export function BrokerScreen({
     [accounts, accountId]
   );
 
-  const holdings = useMemo(() => buildHoldings(selected, trades, new Date(), stars), [selected, trades, stars]);
-  const visible = useMemo(() => filterHoldings(holdings, scope), [holdings, scope]);
+  const allHoldings = useMemo(() => buildHoldings(accounts, trades, new Date(), stars), [accounts, trades, stars]);
+  const holdings = useMemo(
+    () => (accountId === "all" ? allHoldings : allHoldings.filter((h) => h.account.id === accountId)),
+    [allHoldings, accountId]
+  );
+
+  // Risk score, pace, earnings and the focus filters, judged across every account so concentration is whole.
+  const thresholds = journal?.thresholds ?? DEFAULT_POSITION_RISK_THRESHOLDS;
+  const insights = useMemo(
+    () =>
+      buildInsights(
+        allHoldings.filter((h): h is StructureHolding => h.kind === "structure"),
+        {
+          spots: Object.fromEntries(underlyings.map((ticker) => [ticker, quotes?.[ticker]?.price])),
+          marks: journal?.marks ?? {},
+          earnings: journal?.earnings ?? {},
+          thresholds,
+          filterPrefs,
+        }
+      ),
+    [allHoldings, underlyings, quotes, journal?.marks, journal?.earnings, thresholds, filterPrefs]
+  );
+  const journalValue = useMemo<BrokerJournalValue>(
+    () => ({
+      insights,
+      thresholds,
+      closeTrade: journal?.closeTrade,
+      deleteTrade: journal?.deleteTrade,
+      openTicker: (trade, mark) => setDrawer({ trade, mark }),
+    }),
+    [insights, thresholds, journal?.closeTrade, journal?.deleteTrade]
+  );
+  const focusOptions = useMemo(
+    () => POSITION_FILTERS.filter((f) => f.id !== "all" && filterPrefs.enabled.includes(f.id)),
+    [filterPrefs.enabled]
+  );
+  const activeFocus: PositionFocusFilter = focusOptions.some((f) => f.id === focus) ? focus : "all";
+  const scoped = useMemo(() => filterHoldings(holdings, scope), [holdings, scope]);
+  const focusCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        focusOptions.map((option) => [
+          option.id,
+          scoped.filter((h) => h.kind === "structure" && matchesInsightFilter(insights.get(h.id), option.id, filterPrefs))
+            .length,
+        ])
+      ) as Partial<Record<PositionFocusFilter, number>>,
+    [focusOptions, scoped, insights, filterPrefs]
+  );
+  const visible = useMemo(
+    () =>
+      activeFocus === "all"
+        ? scoped
+        : scoped.filter(
+            (h) => h.kind === "structure" && matchesInsightFilter(insights.get(h.id), activeFocus, filterPrefs)
+          ),
+    [scoped, activeFocus, insights, filterPrefs]
+  );
+  const journalTrades = useMemo(() => trades.filter((trade) => trade.status === "open"), [trades]);
+  const assignment = useMemo(() => assignmentDetail(journalTrades), [journalTrades]);
   const unjournaled = useMemo(() => holdings.filter(isUnjournaled), [holdings]);
   const expirySummary = useMemo(() => groupByExpiry(holdings), [holdings]);
 
@@ -243,7 +375,7 @@ export function BrokerScreen({
   const showAccount = selected.length > 1;
   const listed = group === "ticker" ? tickerGroups.length : group === "account" ? accountGroups.length : expiryGroups.length;
   const sortLabel = BROKER_SORTS.find((option) => option.id === sortMode)?.label ?? "Attention first";
-  const activeFilters = (accountId !== "all" ? 1 : 0) + (group !== "ticker" ? 1 : 0);
+  const activeFilters = (accountId !== "all" ? 1 : 0) + (group !== "ticker" ? 1 : 0) + (activeFocus !== "all" ? 1 : 0);
 
   function changeGroup(next: "ticker" | "account" | "expiry") {
     setGroup(next);
@@ -257,6 +389,15 @@ export function BrokerScreen({
     setOpenStructure(null);
   }
 
+  function changeFocus(next: PositionFocusFilter) {
+    setFocus(next);
+    setOpenGroup(null);
+    setOpenStructure(null);
+  }
+
+  const lists = journal?.lists ?? [];
+  const activeList = journal?.renderList && lists.some((list) => list.id === listId) ? listId : null;
+
   function changeAccount(next: string) {
     setAccountId(next);
     setOpenGroup(null);
@@ -267,6 +408,7 @@ export function BrokerScreen({
     changeScope("all");
     changeAccount("all");
     changeGroup("ticker");
+    setFocus("all");
   }
 
   function toggleStar(targets: Holding[]) {
@@ -310,6 +452,7 @@ export function BrokerScreen({
 
   return (
     <OptionMarksAsOf.Provider value={data?.fetchedAt ?? null}>
+      <BrokerJournalContext.Provider value={journalValue}>
       <div>
         <div className="mb-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -343,7 +486,33 @@ export function BrokerScreen({
           </button>
         </div>
 
-        {error && (
+        {lists.length > 0 && journal?.renderList && (
+          <div className="-mx-1 mb-2 overflow-x-auto px-1" role="tablist" aria-label="Positions and watch lists">
+            <div className="flex min-w-max items-center gap-1.5">
+              {[{ id: null as string | null, name: "Positions" }, ...lists].map((tab) => {
+                const active = activeList === tab.id;
+                return (
+                  <button
+                    key={tab.id ?? "positions"}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setListId(tab.id)}
+                    className={`flex h-8 items-center whitespace-nowrap rounded-full px-3 text-[12px] font-semibold ${
+                      active ? "bg-otto-text text-otto-bg" : "border border-otto-divider text-otto-text-dim"
+                    }`}
+                  >
+                    {tab.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeList && journal?.renderList?.(activeList)}
+
+        {!activeList && error && (
           <div className="mb-3 rounded-xl border border-otto-amber/30 bg-otto-amber-soft px-3 py-2.5 text-xs text-otto-amber">
             <div className="flex items-center gap-1.5 font-semibold">
               <Link2 size={13} />
@@ -365,16 +534,18 @@ export function BrokerScreen({
           </div>
         )}
 
-        {failedAccounts.length > 0 && (
+        {!activeList && failedAccounts.length > 0 && (
           <div className="mb-3 rounded-xl border border-otto-amber/30 bg-otto-amber-soft px-3 py-2 text-xs text-otto-amber">
             Couldn&apos;t refresh {failedAccounts.map(accountName).join(", ")}, so its last saved positions are shown. Tap
             Fetch trades to retry.
           </div>
         )}
 
-        {!loaded && <div className="px-1 py-10 text-center text-sm text-otto-text-faint">Loading saved positions…</div>}
+        {!activeList && !loaded && (
+          <div className="px-1 py-10 text-center text-sm text-otto-text-faint">Loading saved positions…</div>
+        )}
 
-        {loaded && !data && !error && (
+        {!activeList && loaded && !data && !error && (
           <div className="rounded-2xl bg-otto-surface px-4 py-8 text-center">
             <p className="text-[15px] font-bold">No positions saved yet</p>
             <p className="mx-auto mt-1 max-w-[320px] text-[13px] leading-relaxed text-otto-text-dim">
@@ -384,7 +555,7 @@ export function BrokerScreen({
           </div>
         )}
 
-        {data && (
+        {!activeList && data && (
           <>
             {/* Phones: one compact line. Desktop: the full set of cards. */}
             <div className="mb-2 flex items-baseline justify-between gap-3 text-[12px] text-otto-text-faint desk:hidden">
@@ -509,6 +680,36 @@ export function BrokerScreen({
               </button>
             </div>
 
+            {focusOptions.length > 0 && (
+              <div className="-mx-1 overflow-x-auto px-1">
+                <div className="flex items-center gap-1.5" role="group" aria-label="Risk filters for option positions">
+                  {[{ id: "all" as PositionFocusFilter, name: "All options" }, ...focusOptions].map((option) => {
+                    const active = activeFocus === option.id;
+                    const count = option.id === "all" ? null : (focusCounts[option.id] ?? 0);
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => changeFocus(option.id)}
+                        aria-pressed={active}
+                        title={option.id === "all" ? undefined : positionFilterHint(option.id, filterPrefs, thresholds)}
+                        className={`${chipBase} gap-1`}
+                      >
+                        <span
+                          className={`flex h-8 items-center whitespace-nowrap rounded-full px-3 text-[12px] font-semibold ${
+                            active ? "bg-otto-text text-otto-bg" : "border border-otto-divider text-otto-text-dim"
+                          }`}
+                        >
+                          {option.id === "all" ? option.name : positionFilterLabel(option.id, filterPrefs)}
+                          {count != null && ` ${count}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="mb-2 flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -554,7 +755,7 @@ export function BrokerScreen({
 
                   {listed === 0 && (
                     <div className="px-3 py-10 text-center text-sm text-otto-text-faint">
-                      No {scope === "all" ? "positions" : "matching positions"} here.
+                      No {scope === "all" && activeFocus === "all" ? "positions" : "matching positions"} here.
                     </div>
                   )}
 
@@ -609,6 +810,8 @@ export function BrokerScreen({
                     ))}
                 </div>
 
+                <AssignmentCashCard detail={assignment} className="mb-1 mt-4" />
+
                 <p className="mt-3 px-1 text-[11px] leading-relaxed text-otto-text-faint">
                   Read-only from your brokers via SnapTrade. Positions, quantities, average cost and option marks come
                   from the last fetch ({new Date(data.fetchedAt).toLocaleString()}); Fetch trades is available every 10
@@ -646,7 +849,15 @@ export function BrokerScreen({
             onClose={() => setSheet(null)}
           />
         )}
+        {drawer && (
+          <PositionTickerDrawer
+            trade={drawer.trade}
+            optionMark={drawer.mark ?? undefined}
+            onClose={() => setDrawer(null)}
+          />
+        )}
       </div>
+      </BrokerJournalContext.Provider>
     </OptionMarksAsOf.Provider>
   );
 }

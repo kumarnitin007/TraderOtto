@@ -142,4 +142,20 @@ describe("robinhood files that split an open and a close", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]?.recommendedId).toBe("recorded");
   });
+
+  it("does not match a saved long-leg sale (zero opening cost) to itself on re-import", () => {
+    const csv = [
+      header,
+      "11/20/2026,11/20/2026,11/23/2026,HOOD,HOOD 12/11/2026 Put $70.00,STC,1,$8.00,$799.94",
+      "11/19/2026,11/19/2026,11/20/2026,HOOD,Option Expiration for HOOD 12/11/2026 Put $102.00,OASGN,1,,",
+      "10/30/2026,10/30/2026,11/2/2026,HOOD,HOOD 12/11/2026 Put $102.00,STO,1,$20.48,$2047.91",
+      "10/30/2026,10/30/2026,11/2/2026,HOOD,HOOD 12/11/2026 Put $70.00,BTO,1,$2.27,($227.04)",
+    ].join("\n");
+    const items = parseRobinhoodCsv(csv).candidates.map(robinhoodCandidateToTradeImport);
+    expect(items).toHaveLength(2);
+    const existing = items.map((item, index) => saved(item, { id: `saved-${index}` }));
+    // Every row is already saved: none should be matched for update, all should read as duplicates.
+    expect(matchTradesForImport(existing, items)).toEqual([null, null]);
+    expect(items.every((item) => existing.some((trade) => isDuplicateImportedTrade(trade, item)))).toBe(true);
+  });
 });

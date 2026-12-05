@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, FileSpreadsheet, History, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronDown, Download, FileSpreadsheet, History, ShieldCheck, Trash2 } from "lucide-react";
 import { RobinhoodCsvImport } from "@/components/positions/RobinhoodCsvImport";
 import {
   DataTransferButton,
@@ -13,8 +13,10 @@ import { useTrades } from "@/hooks/useTrades";
 import { downloadJournalCsv } from "@/lib/journalExport";
 import {
   canUndoImport,
+  clearTradeImportHistory,
   markTradeImportUndone,
   readTradeImportHistory,
+  removeTradeImport,
   type TradeImportRecord,
 } from "@/lib/tradeImportHistory";
 
@@ -124,8 +126,10 @@ function TradeImportHistoryCard() {
   const { user } = useAuth();
   const { rollbackImport, readonly } = useTrades();
   const [records, setRecords] = useState<TradeImportRecord[]>([]);
+  const [listOpen, setListOpen] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [error, setError] = useState("");
 
@@ -173,7 +177,29 @@ function TradeImportHistoryCard() {
       {records.length === 0 ? (
         <p className="text-[11.5px] text-otto-text-faint">No Robinhood imports yet.</p>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-otto-divider">
+        <button
+          type="button"
+          onClick={() => {
+            setListOpen((current) => !current);
+            setConfirmingClear(false);
+          }}
+          aria-expanded={listOpen}
+          className="flex w-full items-center justify-between gap-3 rounded-xl border border-otto-divider px-3 py-2.5 text-left"
+        >
+          <span className="text-xs font-bold">
+            {records.length} recent import{records.length === 1 ? "" : "s"}
+            <span className="ml-2 font-normal text-otto-text-faint">
+              latest {new Date(records[0].at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+            </span>
+          </span>
+          <ChevronDown
+            size={16}
+            className={`shrink-0 text-otto-text-dim transition-transform ${listOpen ? "rotate-180" : ""}`}
+          />
+        </button>
+      )}
+      {records.length > 0 && listOpen && (
+        <div className="mt-2 overflow-hidden rounded-xl border border-otto-divider">
           {records.map((record) => {
             const open = openId === record.id;
             const when = new Date(record.at).toLocaleString(undefined, {
@@ -247,11 +273,62 @@ function TradeImportHistoryCard() {
                     {error && open && (
                       <div className="mt-2 text-xs font-semibold text-otto-red">{error}</div>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!user) return;
+                        removeTradeImport(user.id, record.id);
+                        setOpenId(null);
+                        setConfirming(false);
+                      }}
+                      className="mt-3 w-full py-2 text-xs font-semibold text-otto-text-faint"
+                    >
+                      Remove from this list
+                      {canUndoImport(records, record.id) ? " (can no longer be undone)" : ""}
+                    </button>
                   </div>
                 )}
               </div>
             );
           })}
+        </div>
+      )}
+      {records.length > 0 && listOpen && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!user) return;
+              if (!confirmingClear) {
+                setConfirmingClear(true);
+                return;
+              }
+              clearTradeImportHistory(user.id);
+              setConfirmingClear(false);
+              setListOpen(false);
+              setOpenId(null);
+            }}
+            className={`w-full rounded-full border px-4 py-2 text-xs font-bold ${
+              confirmingClear
+                ? "border-otto-red bg-otto-red text-white"
+                : "border-otto-divider text-otto-text-dim"
+            }`}
+          >
+            {confirmingClear ? "Clear all history now" : "Clear import history"}
+          </button>
+          {confirmingClear ? (
+            <button
+              type="button"
+              onClick={() => setConfirmingClear(false)}
+              className="mt-1 w-full py-2 text-xs font-semibold text-otto-text-faint"
+            >
+              Cancel
+            </button>
+          ) : (
+            <p className="mt-1.5 text-center text-[10.5px] text-otto-text-faint">
+              Only the list is cleared. Your trades are not changed, and a cleared import can no longer be undone.
+            </p>
+          )}
         </div>
       )}
     </DataTransferCard>

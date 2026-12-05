@@ -159,6 +159,10 @@ export function matchTradesForImport(existing: Trade[], candidates: TradeImport[
         (trade) =>
           !used.has(trade.id) &&
           isIncompleteRobinhoodClose(trade) &&
+          // A row saved from these same Robinhood rows is not a placeholder to repair, it is this
+          // import. That matters for the sale of a spread's long leg, which legitimately has a $0
+          // opening cost and would otherwise be matched to itself on every re-import.
+          !(candidate.importFingerprint && trade.importFingerprint === candidate.importFingerprint) &&
           trade.closeDate === candidate.closeDate &&
           sameStructure(trade, candidate)
       );

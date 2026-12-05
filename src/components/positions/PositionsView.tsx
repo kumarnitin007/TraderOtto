@@ -355,7 +355,7 @@ export function PositionsView() {
           {!trackedView && (
             <>
               <AssignmentCashCard detail={assignment} className="mb-3 mt-5" />
-              <PositionsScreenshotImport quotes={live} marks={optionMarks} />
+              <PositionsScreenshotImport />
             </>
           )}
           {selectedTradeId &&

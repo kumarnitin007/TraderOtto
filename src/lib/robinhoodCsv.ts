@@ -475,6 +475,11 @@ type PairingEdge = {
   strategy: Strategy;
 };
 
+/** True when there are at least two legs and they all share one strike. */
+function sameStrikeLegs(legs: LegOpenSlice[]): boolean {
+  return legs.length > 1 && legs.every((leg) => leg.strike === legs[0].strike);
+}
+
 function validPairings(stos: LegOpenSlice[], btos: LegOpenSlice[], right: OptionRight): PairingEdge[] {
   const edges: PairingEdge[] = [];
   for (let si = 0; si < stos.length; si++) {
@@ -663,6 +668,36 @@ function buildOpenBundles(openRows: ParsedOptionRow[]): SpreadOpenBundle[] {
     const stos = legs.filter((l) => l.transCode === "STO");
     const btos = legs.filter((l) => l.transCode === "BTO");
     const matching = uniqueSpreadMatching(stos, btos, right);
+
+    // Several identical spreads opened together (same strikes, different fill prices). Any pairing gives
+    // the same strikes and the same total credit, so pair the legs in the order Robinhood listed them.
+    if (matching === "ambiguous" && sameStrikeLegs(stos) && sameStrikeLegs(btos)) {
+      const ordered = orderedSpreadMatching(stos, btos, right);
+      if (ordered && ordered.length === stos.length && ordered.length === btos.length) {
+        for (const edge of ordered) {
+          verticalBundles.push(
+            bundleFromVerticalPair(
+              stos[edge.stoIndex],
+              btos[edge.btoIndex],
+              right,
+              edge.strategy,
+              ticker,
+              expiry,
+              "ready",
+              [
+                {
+                  code: "paired_by_file_order",
+                  message:
+                    "Several identical spreads were opened together. Legs were paired in the order Robinhood listed them; the strikes and total credit are the same either way.",
+                  severity: "info",
+                },
+              ]
+            )
+          );
+        }
+        continue;
+      }
+    }
 
     if (matching === "ambiguous") {
       for (const leg of legs) {
@@ -1008,7 +1043,10 @@ function finalizeCandidate(
     c === "unsupported" ? 2 : c === "needs_review" ? 1 : 0;
   let conf = confidence;
   if (base.issues.some((i) => i.severity === "error")) conf = "unsupported";
-  else if (confidenceRank(conf) < confidenceRank("needs_review") && base.issues.length) {
+  else if (
+    confidenceRank(conf) < confidenceRank("needs_review") &&
+    base.issues.some((i) => i.severity !== "info")
+  ) {
     conf = "needs_review";
   }
   return {
@@ -1030,8 +1068,9 @@ function emitOrphanClose(candidates: RobinhoodTradeCandidate[], leg: PendingClos
     issues: [
       {
         code: "orphan_close",
-        message: `Close without matching open: ${leg.description.split(/\r?\n/)[0]}`,
-        severity: "warning",
+        message:
+          "The opening trade is not in this file, so it was most likely opened before the file starts. It is saved as a close with no opening credit; importing the earlier file later fills the opening credit in.",
+        severity: "info",
       },
     ],
     rawEventRefs: [],
@@ -1051,25 +1090,28 @@ function emitOrphanClose(candidates: RobinhoodTradeCandidate[], leg: PendingClos
     theta: 0,
     premiumOpen: 0,
     commissionOpen: 0,
-    notes: "Orphan close — opening activity missing or already consumed.",
+    notes: "Opening activity is not in the Robinhood file; opened before it starts.",
   };
-  emitClosed(
-    candidates,
-    orphanBase,
-    leg.activityDate,
-    leg.price ?? 0,
-    leg.price != null ? commissionFromFill(leg.price, leg.contracts, leg.amount) : 0,
-    closeReasonForCode(leg.transCode),
-    [
-      {
-        rowIndex: leg.rowIndex,
-        activityDate: leg.activityDate,
-        transCode: leg.transCode,
-        description: leg.description.split(/\r?\n/)[0] ?? leg.description,
-      },
-    ],
-    "needs_review"
-  );
+  candidates.push({
+    ...finalizeCandidate(
+      orphanBase,
+      "closed",
+      leg.activityDate,
+      leg.price ?? 0,
+      leg.price != null ? commissionFromFill(leg.price, leg.contracts, leg.amount) : 0,
+      closeReasonForCode(leg.transCode),
+      [
+        {
+          rowIndex: leg.rowIndex,
+          activityDate: leg.activityDate,
+          transCode: leg.transCode,
+          description: leg.description.split(/\r?\n/)[0] ?? leg.description,
+        },
+      ],
+      "ready"
+    ),
+    openingMissing: true,
+  });
 }
 
 /** Pair leftover close or expiration legs when the opening fills are not in this file. */
@@ -1241,6 +1283,85 @@ function reconstructTrades(
 
   const pendingByDay = new Map<string, PendingCloseLeg[]>();
 
+  /**
+   * A spread whose short leg was assigned (or expired) is closed at once, but the long leg can be
+   * sold or exercised a day or more later. Remember those spreads so the late long-leg exit is
+   * linked to its spread instead of looking like a close with no open.
+   */
+  type LongLegExit = {
+    candidate: RobinhoodTradeCandidate;
+    right: OptionRight;
+    closeDate: string;
+    remaining: number;
+  };
+  const longLegExits = new Map<string, LongLegExit[]>();
+
+  /** Returns true when this leg is the late exit of a long leg already counted in a spread. */
+  function settleLongLegExit(leg: PendingCloseLeg, candidates: RobinhoodTradeCandidate[]): boolean {
+    if (leg.transCode === "STC" && leg.closingSide !== "long") return false;
+    const exits = longLegExits.get(legKey(leg.ticker, leg.expiry, leg.right, leg.strike));
+    const exit = exits?.find(
+      (item) => item.remaining >= leg.contracts && item.closeDate <= leg.activityDate
+    );
+    if (!exit) return false;
+    exit.remaining -= leg.contracts;
+    const ref = closeRef(leg);
+
+    if (leg.transCode !== "STC") {
+      // Exercised or expired: the long leg ends with no sale, so the spread result already covers it.
+      exit.candidate.rawEventRefs.push(ref);
+      exit.candidate.issues.push({
+        code: "long_leg_settled",
+        message: `The long leg was ${leg.transCode === "OEXP" ? "left to expire" : "exercised"} on ${leg.activityDate}; the spread result already covers it.`,
+        severity: "info",
+      });
+      return true;
+    }
+
+    const price = leg.price ?? 0;
+    candidates.push(
+      finalizeCandidate(
+        {
+          issues: [
+            {
+              code: "long_leg_after_assignment",
+              message:
+                "Long leg of a spread whose short leg was assigned, sold afterwards. Its purchase cost is already counted in that spread, so this trade is the sale proceeds only.",
+              severity: "info",
+            },
+          ],
+          rawEventRefs: [],
+          ticker: leg.ticker,
+          strategy: singleStrategy("BTO", leg.right),
+          contracts: leg.contracts,
+          expiry: leg.expiry,
+          openDate: exit.candidate.openDate,
+          shortStrike: leg.strike,
+          longStrike: null,
+          callShortStrike: null,
+          callLongStrike: null,
+          stockPriceOpen: 0,
+          iv: 0,
+          delta: 0,
+          sigma: 0,
+          theta: 0,
+          premiumOpen: 0,
+          commissionOpen: 0,
+          notes:
+            "Long leg of the assigned spread; its cost is counted in that spread, so this shows the sale proceeds only.",
+        },
+        "closed",
+        leg.activityDate,
+        price,
+        commissionFromFill(price, leg.contracts, leg.amount),
+        "closed",
+        [ref],
+        "ready"
+      )
+    );
+    return true;
+  }
+
   function closeRef(leg: CloseSlice): RobinhoodRawEventRef {
     return {
       rowIndex: leg.rowIndex,
@@ -1290,6 +1411,7 @@ function reconstructTrades(
         let premiumClose = 0;
         let commissionClose = 0;
         let confidence = pos.bundle.pairingConfidence;
+        let longLegOpen: { key: string; right: OptionRight } | null = null;
 
         const isVertical =
           pos.bundle.longStrike != null &&
@@ -1352,6 +1474,13 @@ function reconstructTrades(
             }
           } else {
             premiumClose = 0;
+            // Only one leg ended; if it was the short leg, the long leg is still to be sold or exercised.
+            if (leg.strike === pos.bundle.shortStrike && pos.bundle.longStrike != null) {
+              longLegOpen = {
+                key: legKey(pos.bundle.ticker, pos.bundle.expiry, right, pos.bundle.longStrike),
+                right,
+              };
+            }
           }
         } else if (pos.bundle.strategy === "Iron Condor") {
           pos.bundle.issues.push({
@@ -1391,6 +1520,16 @@ function reconstructTrades(
           closeRefs,
           confidence
         );
+        if (longLegOpen) {
+          const list = longLegExits.get(longLegOpen.key) ?? [];
+          list.push({
+            candidate: candidates[candidates.length - 1],
+            right: longLegOpen.right,
+            closeDate: leg.activityDate,
+            remaining: take,
+          });
+          longLegExits.set(longLegOpen.key, list);
+        }
 
         splitOpenPosition(positions, pos, take);
         qtyLeft -= take;
@@ -1398,7 +1537,10 @@ function reconstructTrades(
       }
     }
 
-    pairUnpairedCloses(unpaired, candidates);
+    pairUnpairedCloses(
+      unpaired.filter((leg) => !settleLongLegExit(leg, candidates)),
+      candidates
+    );
   }
 
   const closeDates = [...new Set(closes.map((c) => c.activityDate))].sort();
