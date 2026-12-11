@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { getSupabaseClient } from "@/lib/supabase";
+import { SupabaseReadingsRepository } from "@/lib/data/supabaseReadingsRepository";
 import {
   LocalReadingsRepository,
   type ReadingsRepository,
@@ -33,10 +36,15 @@ function loadSettings(): ReadingsSettings {
 }
 
 export function useReadings(repoOverride?: ReadingsRepository) {
-  const repo = useMemo<ReadingsRepository>(
-    () => repoOverride ?? new LocalReadingsRepository(),
-    [repoOverride]
-  );
+  const { user } = useAuth();
+  const repo = useMemo<ReadingsRepository>(() => {
+    if (repoOverride) return repoOverride;
+    const client = getSupabaseClient();
+    if (client && user && user.method !== "demo") {
+      return new SupabaseReadingsRepository(client, user.id);
+    }
+    return new LocalReadingsRepository({ userId: user?.id ?? "local-user" });
+  }, [repoOverride, user]);
 
   const [templates, setTemplates] = useState<ReadingTemplate[]>([]);
   const [series, setSeries] = useState<ReadingSeries[]>([]);
