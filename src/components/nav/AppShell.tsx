@@ -26,6 +26,7 @@ import { LifeWorkspace } from "@/components/life/LifeWorkspace";
 import { JournalWorkspace } from "@/components/journal/JournalWorkspace";
 import { BanksWorkspace } from "@/components/banks/BanksWorkspace";
 import { UserScreensWorkspace } from "@/components/screens/UserScreensWorkspace";
+import { ReadingsWorkspace } from "@/components/readings/ReadingsWorkspace";
 import { PnlOverview } from "@/components/nav/PnlOverview";
 import { APP_WORKSPACE_META } from "@/lib/appWorkspace";
 import { useTrades } from "@/hooks/useTrades";
@@ -195,6 +196,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <BanksWorkspace />
             ) : workspace === "screens" ? (
               <UserScreensWorkspace />
+            ) : workspace === "readings" ? (
+              <ReadingsWorkspace />
             ) : !trading ? (
               <WorkspacePlaceholder workspace={workspace} />
             ) : (

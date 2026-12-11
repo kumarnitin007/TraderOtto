@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  Activity,
   BookOpen,
   CalendarHeart,
   Grid2X2,
@@ -17,6 +18,7 @@ export const APP_WORKSPACES = [
   "life",
   "banks",
   "screens",
+  "readings",
 ] as const;
 
 export type AppWorkspace = (typeof APP_WORKSPACES)[number];
@@ -79,6 +81,13 @@ export const APP_WORKSPACE_META: Record<AppWorkspace, AppWorkspaceMeta> = {
     tagline: "Build your own trackers",
     icon: Grid2X2,
   },
+  readings: {
+    id: "readings",
+    label: "Readings",
+    product: "Otto Readings",
+    tagline: "Numeric series & ranges",
+    icon: Activity,
+  },
 };
 
 export function isAppWorkspace(value: unknown): value is AppWorkspace {
@@ -89,6 +98,7 @@ export function isAppWorkspace(value: unknown): value is AppWorkspace {
     value === "journal" ||
     value === "life" ||
     value === "banks" ||
-    value === "screens"
+    value === "screens" ||
+    value === "readings"
   );
 }
