@@ -15,6 +15,7 @@ describe("section preferences", () => {
       "life",
       "banks",
       "screens",
+      "readings",
     ]);
   });
 
@@ -28,6 +29,7 @@ describe("section preferences", () => {
       "life",
       "banks",
       "screens",
+      "readings",
     ]);
   });
 
