@@ -9,6 +9,8 @@ const FUNCTIONS: Record<string, string> = {
   "/api/broker": "broker-portfolio",
   "/api/notifications/deliver": "notifications-deliver",
   "/api/notifications/telegram": "notifications-telegram",
+  "/api/readings/personalize": "readings-personalize",
+  "/api/readings/parse": "readings-parse",
 };
 
 /**

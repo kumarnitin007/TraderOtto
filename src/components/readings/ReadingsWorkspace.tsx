@@ -15,9 +15,17 @@ import { ReadingsTrends } from "@/components/readings/ReadingsTrends";
 import { ReadingsSettingsView } from "@/components/readings/ReadingsSettings";
 import { AddReadingSheet } from "@/components/readings/AddReadingSheet";
 import { NewSeriesModal } from "@/components/readings/NewSeriesModal";
+import { AiReviewModal } from "@/components/readings/AiReviewModal";
+import {
+  parseNaturalLanguageReading,
+  personalizeReadingSeries,
+  type PersonalizeProposal,
+} from "@/lib/readingsAi";
 import { buildReadingsCsv } from "@/lib/readingsCsv";
 import type {
+  ReadingAiOverrides,
   ReadingChartRange,
+  ReadingPinLevel,
   ReadingSeries,
   ReadingTemplate,
 } from "@/types/readings";
@@ -40,6 +48,17 @@ export function ReadingsWorkspace() {
   const [seriesModalTemplate, setSeriesModalTemplate] =
     useState<ReadingTemplate | null>(null);
   const [editingSeries, setEditingSeries] = useState<ReadingSeries | null>(null);
+
+  const [aiReviewOpen, setAiReviewOpen] = useState(false);
+  const [aiProposal, setAiProposal] = useState<PersonalizeProposal | null>(null);
+  const [aiDraft, setAiDraft] = useState<{
+    name: string;
+    unit: string;
+    pinLevel: ReadingPinLevel;
+    userText: string;
+    templateSlug?: string;
+    templateId?: string;
+  } | null>(null);
 
   const selectedSeries = useMemo(
     () => state.series.find((s) => s.id === selectedSeriesId) ?? null,
@@ -196,6 +215,7 @@ export function ReadingsWorkspace() {
         onSave={async (input) => {
           await state.createReading(input);
         }}
+        onParseNaturalLanguage={parseNaturalLanguageReading}
       />
 
       <NewSeriesModal
@@ -212,6 +232,82 @@ export function ReadingsWorkspace() {
             setTab("readings");
             setSelectedSeriesId(created.id);
           }
+        }}
+        onPersonalizeWithAi={async (draft) => {
+          const proposal = await personalizeReadingSeries({
+            name: draft.name,
+            unit: draft.unit,
+            userText: draft.userText,
+            templateSlug: draft.templateSlug,
+          });
+          setAiDraft(draft);
+          setAiProposal(proposal);
+          setSeriesModalOpen(false);
+          setAiReviewOpen(true);
+        }}
+      />
+
+      <AiReviewModal
+        open={aiReviewOpen}
+        userNote={aiDraft?.userText ?? ""}
+        proposal={aiProposal}
+        templateRangeLabel={
+          seriesModalTemplate &&
+          seriesModalTemplate.defaultMin != null &&
+          seriesModalTemplate.defaultMax != null
+            ? `${seriesModalTemplate.defaultMin}–${seriesModalTemplate.defaultMax}`
+            : null
+        }
+        onClose={() => setAiReviewOpen(false)}
+        onEditManually={() => {
+          setAiReviewOpen(false);
+          setSeriesModalOpen(true);
+        }}
+        onAccept={async (selection) => {
+          if (!aiDraft || !aiProposal) return;
+          const overrides: ReadingAiOverrides = {};
+          if (selection.acceptRange && aiProposal.range) {
+            overrides.bandMin = aiProposal.range.min;
+            overrides.bandMax = aiProposal.range.max;
+            overrides.rangeReason = aiProposal.range.reason;
+          }
+          if (selection.acceptReminder && aiProposal.reminder) {
+            overrides.reminder = aiProposal.reminder;
+          }
+          if (selection.acceptPin && aiProposal.suggestedPin) {
+            overrides.pinLevel = aiProposal.suggestedPin;
+          }
+          const hasOverrides = Object.keys(overrides).length > 0;
+          const created = await state.createSeries({
+            templateId: aiDraft.templateId ?? null,
+            templateSlug: aiDraft.templateSlug ?? null,
+            name: aiDraft.name,
+            unit: aiDraft.unit || aiProposal.unit,
+            decimals: aiProposal.decimals ?? 1,
+            bandMin: selection.acceptRange
+              ? (aiProposal.range?.min ?? undefined)
+              : undefined,
+            bandMax: selection.acceptRange
+              ? (aiProposal.range?.max ?? undefined)
+              : undefined,
+            pinLevel:
+              selection.acceptPin && aiProposal.suggestedPin
+                ? aiProposal.suggestedPin
+                : aiDraft.pinLevel,
+            reminder:
+              selection.acceptReminder && aiProposal.reminder
+                ? aiProposal.reminder
+                : null,
+            userText: aiDraft.userText || null,
+            aiOverrides: hasOverrides ? overrides : null,
+            aiVersion: hasOverrides || selection.acceptMessages ? 1 : null,
+          });
+          if (selection.acceptMessages && aiProposal.messages.length > 0) {
+            await state.replaceSeriesMessages(created.id, aiProposal.messages);
+          }
+          setAiReviewOpen(false);
+          setTab("readings");
+          setSelectedSeriesId(created.id);
         }}
       />
     </div>
