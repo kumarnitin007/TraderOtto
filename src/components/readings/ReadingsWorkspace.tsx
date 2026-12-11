@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import "./readings.css";
 import { useReadings } from "@/hooks/useReadings";
 import {
@@ -8,36 +8,212 @@ import {
   ReadingsMobileDock,
   type ReadingsTab,
 } from "@/components/readings/ReadingsNav";
+import { ReadingsOverview } from "@/components/readings/ReadingsOverview";
+import { ReadingsDetail } from "@/components/readings/ReadingsDetail";
+import { ReadingsTemplates } from "@/components/readings/ReadingsTemplates";
+import { ReadingsTrends } from "@/components/readings/ReadingsTrends";
+import { ReadingsSettingsView } from "@/components/readings/ReadingsSettings";
+import { AddReadingSheet } from "@/components/readings/AddReadingSheet";
+import { NewSeriesModal } from "@/components/readings/NewSeriesModal";
+import { buildReadingsCsv } from "@/lib/readingsCsv";
+import type {
+  ReadingChartRange,
+  ReadingSeries,
+  ReadingTemplate,
+} from "@/types/readings";
 
 export function ReadingsWorkspace() {
   const state = useReadings();
   const [tab, setTab] = useState<ReadingsTab>("readings");
+  const [selectedSeriesId, setSelectedSeriesId] = useState<string | null>(null);
+  const [chartRange, setChartRange] = useState<ReadingChartRange>(
+    state.settings.chartRange
+  );
+  const [reorderMode, setReorderMode] = useState(false);
+
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
+  const [addSheetSeriesId, setAddSheetSeriesId] = useState<string | undefined>(
+    undefined
+  );
+
+  const [seriesModalOpen, setSeriesModalOpen] = useState(false);
+  const [seriesModalTemplate, setSeriesModalTemplate] =
+    useState<ReadingTemplate | null>(null);
+  const [editingSeries, setEditingSeries] = useState<ReadingSeries | null>(null);
+
+  const selectedSeries = useMemo(
+    () => state.series.find((s) => s.id === selectedSeriesId) ?? null,
+    [state.series, selectedSeriesId]
+  );
+
+  function openAdd(seriesId?: string) {
+    if (state.series.length === 0) {
+      setTab("templates");
+      return;
+    }
+    setAddSheetSeriesId(seriesId ?? selectedSeriesId ?? state.series[0]?.id);
+    setAddSheetOpen(true);
+  }
+
+  function handleSelectTab(next: ReadingsTab) {
+    setTab(next);
+    setSelectedSeriesId(null);
+    setReorderMode(false);
+  }
+
+  async function handleMoveSeries(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= state.series.length) return;
+    const ids = state.series.map((s) => s.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(target, 0, moved);
+    await state.reorderSeries(ids);
+  }
+
+  function handleExportCsv() {
+    const csv = buildReadingsCsv(state.series, state.readings);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `otto-readings-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const activeTemplate = useMemo(() => {
+    if (!selectedSeries) return null;
+    return (
+      state.templates.find(
+        (t) =>
+          t.id === selectedSeries.templateId ||
+          t.slug === selectedSeries.templateSlug
+      ) ?? null
+    );
+  }, [selectedSeries, state.templates]);
 
   return (
-    <div className="readings-root -mx-[18px] -mt-3.5 min-h-[calc(100vh-80px)] rounded-t-[24px] border border-[var(--rd-border)] lg:mx-0 lg:mt-0 lg:flex lg:min-h-[760px] lg:rounded-[28px] lg:overflow-hidden">
-      <ReadingsDesktopRail active={tab} onSelect={setTab} onAdd={() => setTab("templates")} />
+    <div className="readings-root -mx-[18px] -mt-3.5 min-h-[calc(100vh-80px)] rounded-t-[24px] border border-[var(--rd-border)] lg:mx-0 lg:mt-0 lg:flex lg:min-h-[760px] lg:overflow-hidden lg:rounded-[28px]">
+      <ReadingsDesktopRail
+        active={tab}
+        onSelect={handleSelectTab}
+        onAdd={() => openAdd()}
+      />
+
       <div className="min-w-0 flex-1 px-4 pb-28 pt-5 lg:px-7 lg:pb-8">
-        <header className="mb-5 flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Readings</h1>
-            <p className="text-xs text-[var(--rd-muted)]">
-              {state.series.length === 0
-                ? "Start from a template or create a custom series"
-                : `${state.series.length} series tracked`}
-            </p>
+        {state.error && (
+          <div className="mb-4 rounded-2xl border border-[var(--rd-warn)]/40 bg-[var(--rd-warn-tint)] px-4 py-3 text-xs text-[var(--rd-warn)]">
+            {state.error}
           </div>
-        </header>
+        )}
+
         {state.loading ? (
           <div className="rounded-[24px] border border-[var(--rd-border)] bg-[var(--rd-card)] p-6 text-sm text-[var(--rd-muted)]">
             Loading readings…
           </div>
+        ) : selectedSeries ? (
+          <ReadingsDetail
+            series={selectedSeries}
+            readings={state.readingsBySeries.get(selectedSeries.id) ?? []}
+            templateMessages={activeTemplate?.messages ?? []}
+            userMessages={state.messagesBySeries.get(selectedSeries.id) ?? []}
+            chartRange={chartRange}
+            onChangeChartRange={setChartRange}
+            onBack={() => setSelectedSeriesId(null)}
+            onEditSeries={() => {
+              setEditingSeries(selectedSeries);
+              setSeriesModalTemplate(null);
+              setSeriesModalOpen(true);
+            }}
+            onAddReading={() => openAdd(selectedSeries.id)}
+            onDeleteReading={(id) => void state.deleteReading(id)}
+            onResetToTemplate={() =>
+              void state.resetSeriesToTemplate(selectedSeries.id)
+            }
+            onDeleteSeries={async () => {
+              await state.deleteSeries(selectedSeries.id);
+              setSelectedSeriesId(null);
+            }}
+          />
+        ) : tab === "readings" ? (
+          <ReadingsOverview
+            series={state.series}
+            readingsBySeries={state.readingsBySeries}
+            chartRange={chartRange}
+            onChangeChartRange={setChartRange}
+            reorderMode={reorderMode}
+            onToggleReorder={() => setReorderMode((v) => !v)}
+            onMoveSeries={(i, dir) => void handleMoveSeries(i, dir)}
+            onSelectSeries={(id) => setSelectedSeriesId(id)}
+            onOpenAdd={(id) => openAdd(id)}
+            onOpenTemplates={() => setTab("templates")}
+          />
+        ) : tab === "trends" ? (
+          <ReadingsTrends
+            series={state.series}
+            readingsBySeries={state.readingsBySeries}
+            chartRange={chartRange}
+            onChangeChartRange={setChartRange}
+            onSelectSeries={(id) => setSelectedSeriesId(id)}
+          />
+        ) : tab === "templates" ? (
+          <ReadingsTemplates
+            templates={state.templates}
+            series={state.series}
+            onUseTemplate={(tpl) => {
+              setEditingSeries(null);
+              setSeriesModalTemplate(tpl);
+              setSeriesModalOpen(true);
+            }}
+            onCreateCustom={() => {
+              setEditingSeries(null);
+              setSeriesModalTemplate(null);
+              setSeriesModalOpen(true);
+            }}
+          />
         ) : (
-          <div className="rounded-[24px] border border-[var(--rd-border)] bg-[var(--rd-card)] p-6 text-sm text-[var(--rd-soft)]">
-            Empty state shell ready ({tab}).
-          </div>
+          <ReadingsSettingsView
+            settings={state.settings}
+            onUpdate={state.updateSettings}
+            onExportCsv={handleExportCsv}
+          />
         )}
       </div>
-      <ReadingsMobileDock active={tab} onSelect={setTab} onAdd={() => setTab("templates")} />
+
+      <ReadingsMobileDock
+        active={tab}
+        onSelect={handleSelectTab}
+        onAdd={() => openAdd()}
+      />
+
+      <AddReadingSheet
+        open={addSheetOpen}
+        series={state.series}
+        readingsBySeries={state.readingsBySeries}
+        initialSeriesId={addSheetSeriesId}
+        aiEnabled={state.settings.aiSetupHelp}
+        onClose={() => setAddSheetOpen(false)}
+        onSave={async (input) => {
+          await state.createReading(input);
+        }}
+      />
+
+      <NewSeriesModal
+        open={seriesModalOpen}
+        baseTemplate={seriesModalTemplate}
+        editingSeries={editingSeries}
+        aiEnabled={state.settings.aiSetupHelp}
+        onClose={() => setSeriesModalOpen(false)}
+        onSaveManual={async (input, editingId) => {
+          if (editingId) {
+            await state.updateSeries(editingId, input);
+          } else {
+            const created = await state.createSeries(input);
+            setTab("readings");
+            setSelectedSeriesId(created.id);
+          }
+        }}
+      />
     </div>
   );
 }
