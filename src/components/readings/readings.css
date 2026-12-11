@@ -1,4 +1,27 @@
+/* Warm-paper (light) theme — default to match Otto HQ's warm-paper canvas */
 .readings-root {
+  --rd-bg: #f5f2eb;
+  --rd-card: #ffffff;
+  --rd-dock: #efe9dc;
+  --rd-border: #e5ded0;
+  --rd-border-strong: #d4c9b5;
+  --rd-text: #1f1b16;
+  --rd-muted: #6f6558;
+  --rd-soft: #3e362c;
+  --rd-accent: #0f7657;
+  --rd-on-accent: #ffffff;
+  --rd-accent-tint: rgba(15, 118, 87, 0.12);
+  --rd-range-fill: rgba(15, 118, 87, 0.12);
+  --rd-warn: #b45309;
+  --rd-warn-tint: rgba(217, 119, 6, 0.14);
+
+  background-color: var(--rd-bg);
+  color: var(--rd-text);
+  font-family: var(--font-inter), Inter, system-ui, sans-serif;
+}
+
+/* Dark theme */
+html[data-theme="dark"] .readings-root {
   --rd-bg: #0c0f14;
   --rd-card: #151a22;
   --rd-dock: #1b212b;
@@ -8,14 +31,11 @@
   --rd-muted: #8f9ba8;
   --rd-soft: #c5cdd6;
   --rd-accent: #c8f25d;
+  --rd-on-accent: #0c0f14;
   --rd-accent-tint: rgba(200, 242, 93, 0.14);
   --rd-range-fill: rgba(200, 242, 93, 0.1);
   --rd-warn: #ffb454;
   --rd-warn-tint: rgba(255, 180, 84, 0.14);
-
-  background-color: var(--rd-bg);
-  color: var(--rd-text);
-  font-family: var(--font-inter), Inter, system-ui, sans-serif;
 }
 
 .readings-root .rd-num {
@@ -23,6 +43,11 @@
   font-weight: 600;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+}
+
+.readings-root select option {
+  background-color: var(--rd-card);
+  color: var(--rd-text);
 }
 
 .readings-root button:focus-visible,

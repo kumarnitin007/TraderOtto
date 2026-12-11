@@ -227,7 +227,7 @@ export function AddReadingSheet({
                 onClick={() => setSelectedId(s.id)}
                 className={`min-h-[36px] shrink-0 rounded-full px-3.5 text-xs font-semibold ${
                   selected
-                    ? "bg-[var(--rd-accent)] text-[#0C0F14]"
+                    ? "bg-[var(--rd-accent)] text-[var(--rd-on-accent)]"
                     : "border border-[var(--rd-border)] bg-[var(--rd-dock)] text-[var(--rd-soft)]"
                 }`}
               >
@@ -364,7 +364,7 @@ export function AddReadingSheet({
           type="button"
           disabled={saving}
           onClick={() => void handleSave()}
-          className="mt-4 min-h-[48px] w-full rounded-full bg-[var(--rd-accent)] text-sm font-semibold text-[#0C0F14] disabled:opacity-50"
+          className="mt-4 min-h-[48px] w-full rounded-full bg-[var(--rd-accent)] text-sm font-semibold text-[var(--rd-on-accent)] disabled:opacity-50"
         >
           {saving ? "Saving…" : "Save reading"}
         </button>

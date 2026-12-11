@@ -47,7 +47,7 @@ export function ReadingsMobileDock({
             onClick={() => onSelect(id)}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-full transition-colors ${
               isActive
-                ? "bg-[var(--rd-accent)] px-4 text-[#0C0F14] font-semibold"
+                ? "bg-[var(--rd-accent)] px-4 text-[var(--rd-on-accent)] font-semibold"
                 : "w-11 text-[var(--rd-muted)] hover:text-[var(--rd-text)]"
             }`}
           >
@@ -77,7 +77,7 @@ export function ReadingsMobileDock({
             onClick={() => onSelect(id)}
             className={`flex min-h-[44px] items-center justify-center gap-2 rounded-full transition-colors ${
               isActive
-                ? "bg-[var(--rd-accent)] px-4 text-[#0C0F14] font-semibold"
+                ? "bg-[var(--rd-accent)] px-4 text-[var(--rd-on-accent)] font-semibold"
                 : "w-11 text-[var(--rd-muted)] hover:text-[var(--rd-text)]"
             }`}
           >
@@ -109,7 +109,7 @@ export function ReadingsDesktopRail({
         type="button"
         aria-label="Add reading"
         onClick={onAdd}
-        className="mb-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--rd-accent)] text-[#0C0F14] transition-transform hover:opacity-95 active:scale-95"
+        className="mb-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--rd-accent)] text-[var(--rd-on-accent)] transition-transform hover:opacity-95 active:scale-95"
       >
         <Plus size={20} strokeWidth={2.5} />
       </button>

@@ -21,7 +21,13 @@ import {
   personalizeReadingSeries,
   type PersonalizeProposal,
 } from "@/lib/readingsAi";
-import { buildReadingsCsv } from "@/lib/readingsCsv";
+import {
+  buildReadingsCsv,
+  inferDecimals,
+  matchTemplateForSeriesName,
+  parseReadingsCsv,
+  readingDuplicateKey,
+} from "@/lib/readingsCsv";
 import type {
   ReadingAiOverrides,
   ReadingChartRange,
@@ -38,6 +44,8 @@ export function ReadingsWorkspace() {
     state.settings.chartRange
   );
   const [reorderMode, setReorderMode] = useState(false);
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [importBanner, setImportBanner] = useState<string | null>(null);
 
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [addSheetSeriesId, setAddSheetSeriesId] = useState<string | undefined>(
@@ -100,6 +108,107 @@ export function ReadingsWorkspace() {
     URL.revokeObjectURL(url);
   }
 
+  async function handleImportCsv(file: File) {
+    setImportingCsv(true);
+    setImportBanner(null);
+    try {
+      const text = await file.text();
+      const { rows, skipped } = parseReadingsCsv(text);
+      if (rows.length === 0) {
+        setImportBanner("No valid rows found in CSV.");
+        return;
+      }
+
+      // Group rows by series name (case-insensitive)
+      const byName = new Map<string, typeof rows>();
+      for (const row of rows) {
+        const key = row.seriesName.toLowerCase();
+        const list = byName.get(key) ?? [];
+        list.push(row);
+        byName.set(key, list);
+      }
+
+      const existingSeriesByName = new Map(
+        state.series.map((s) => [s.name.toLowerCase(), s])
+      );
+      const existingKeys = new Set(
+        state.readings.map((r) =>
+          readingDuplicateKey(r.seriesId, r.recordedAt, r.value, r.value2)
+        )
+      );
+
+      let createdSeriesCount = 0;
+      let importedCount = 0;
+      let duplicateCount = 0;
+
+      for (const [key, groupRows] of byName.entries()) {
+        let targetSeries = existingSeriesByName.get(key);
+        if (!targetSeries) {
+          const sample = groupRows[0];
+          const tpl = matchTemplateForSeriesName(sample.seriesName, state.templates);
+          const hasPair = groupRows.some((r) => r.value2 != null);
+          targetSeries = await state.repo.createSeries({
+            templateId: tpl?.id ?? null,
+            templateSlug: tpl?.slug ?? null,
+            name: sample.seriesName,
+            unit: sample.unit || tpl?.unit || "",
+            kind: hasPair ? "pair" : (tpl?.kind ?? "single"),
+            decimals: tpl?.decimals ?? inferDecimals(groupRows.map((r) => r.value)),
+            pinLevel: createdSeriesCount === 0 && state.series.length === 0 ? "high" : "normal",
+          });
+          existingSeriesByName.set(key, targetSeries);
+          createdSeriesCount++;
+        }
+
+        for (const r of groupRows) {
+          const dupKey = readingDuplicateKey(
+            targetSeries.id,
+            r.recordedAt,
+            r.value,
+            r.value2
+          );
+          if (existingKeys.has(dupKey)) {
+            duplicateCount++;
+            continue;
+          }
+          await state.repo.createReading({
+            seriesId: targetSeries.id,
+            value: r.value,
+            value2: r.value2,
+            recordedAt: r.recordedAt,
+            note: r.note,
+            source: r.source,
+          });
+          existingKeys.add(dupKey);
+          importedCount++;
+        }
+      }
+
+      await state.refresh();
+      setTab("readings");
+      setSelectedSeriesId(null);
+      const parts = [
+        `Imported ${importedCount} reading${importedCount === 1 ? "" : "s"}`,
+      ];
+      if (createdSeriesCount > 0) {
+        parts.push(`created ${createdSeriesCount} series`);
+      }
+      if (duplicateCount > 0) {
+        parts.push(`${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"} skipped`);
+      }
+      if (skipped > 0) {
+        parts.push(`${skipped} invalid row${skipped === 1 ? "" : "s"} skipped`);
+      }
+      setImportBanner(`${parts.join(" · ")}.`);
+    } catch (e) {
+      setImportBanner(
+        e instanceof Error ? e.message : "Could not import CSV."
+      );
+    } finally {
+      setImportingCsv(false);
+    }
+  }
+
   const activeTemplate = useMemo(() => {
     if (!selectedSeries) return null;
     return (
@@ -123,6 +232,18 @@ export function ReadingsWorkspace() {
         {state.error && (
           <div className="mb-4 rounded-2xl border border-[var(--rd-warn)]/40 bg-[var(--rd-warn-tint)] px-4 py-3 text-xs text-[var(--rd-warn)]">
             {state.error}
+          </div>
+        )}
+        {importBanner && (
+          <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-[var(--rd-accent)]/30 bg-[var(--rd-accent-tint)] px-4 py-3 text-xs text-[var(--rd-accent)]">
+            <span>{importBanner}</span>
+            <button
+              type="button"
+              onClick={() => setImportBanner(null)}
+              className="font-semibold underline"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
@@ -166,6 +287,7 @@ export function ReadingsWorkspace() {
             onSelectSeries={(id) => setSelectedSeriesId(id)}
             onOpenAdd={(id) => openAdd(id)}
             onOpenTemplates={() => setTab("templates")}
+            onImportCsv={(file) => void handleImportCsv(file)}
           />
         ) : tab === "trends" ? (
           <ReadingsTrends
@@ -194,7 +316,9 @@ export function ReadingsWorkspace() {
           <ReadingsSettingsView
             settings={state.settings}
             onUpdate={state.updateSettings}
+            onImportCsv={(file) => void handleImportCsv(file)}
             onExportCsv={handleExportCsv}
+            importingCsv={importingCsv}
           />
         )}
       </div>

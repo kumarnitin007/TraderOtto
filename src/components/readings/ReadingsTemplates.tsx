@@ -82,7 +82,7 @@ export function ReadingsTemplates({
         <button
           type="button"
           onClick={onCreateCustom}
-          className="mt-4 min-h-[44px] rounded-full bg-[var(--rd-accent)] px-5 text-xs font-semibold text-[#0C0F14]"
+          className="mt-4 min-h-[44px] rounded-full bg-[var(--rd-accent)] px-5 text-xs font-semibold text-[var(--rd-on-accent)]"
         >
           Create custom reading
         </button>

@@ -218,7 +218,7 @@ export function NewSeriesModal({
                   onClick={() => setPinLevel(level)}
                   className={`min-h-[36px] rounded-full text-xs font-semibold capitalize ${
                     pinLevel === level
-                      ? "bg-[var(--rd-accent)] text-[#0C0F14]"
+                      ? "bg-[var(--rd-accent)] text-[var(--rd-on-accent)]"
                       : "text-[var(--rd-muted)]"
                   }`}
                 >
@@ -308,7 +308,7 @@ export function NewSeriesModal({
                 type="button"
                 disabled={busy}
                 onClick={() => void handleAiPersonalize()}
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[var(--rd-accent)] text-sm font-semibold text-[#0C0F14] disabled:opacity-50"
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[var(--rd-accent)] text-sm font-semibold text-[var(--rd-on-accent)] disabled:opacity-50"
               >
                 <Sparkles size={16} />
                 {busy ? "Preparing suggestions…" : "Personalize with AI"}
@@ -321,7 +321,7 @@ export function NewSeriesModal({
               className={`min-h-[46px] w-full rounded-full text-sm font-semibold disabled:opacity-50 ${
                 !editingSeries && aiEnabled && onPersonalizeWithAi
                   ? "border border-[var(--rd-border-strong)] bg-transparent text-[var(--rd-soft)]"
-                  : "bg-[var(--rd-accent)] text-[#0C0F14]"
+                  : "bg-[var(--rd-accent)] text-[var(--rd-on-accent)]"
               }`}
             >
               {editingSeries ? "Save changes" : "Skip AI, set up manually"}

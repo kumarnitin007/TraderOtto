@@ -1,6 +1,7 @@
 "use client";
 
-import { Download } from "lucide-react";
+import { useRef } from "react";
+import { Download, Upload } from "lucide-react";
 import type { ReadingsSettings } from "@/types/readings";
 
 function ToggleRow({
@@ -35,12 +36,17 @@ function ToggleRow({
 export function ReadingsSettingsView({
   settings,
   onUpdate,
+  onImportCsv,
   onExportCsv,
+  importingCsv,
 }: {
   settings: ReadingsSettings;
   onUpdate: (patch: Partial<ReadingsSettings>) => void;
+  onImportCsv: (file: File) => void;
   onExportCsv: () => void;
+  importingCsv?: boolean;
 }) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="space-y-5">
       <header>
@@ -154,6 +160,26 @@ export function ReadingsSettingsView({
           Data and Privacy
         </h2>
         <div className="divide-y divide-[var(--rd-border)]">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onImportCsv(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            disabled={importingCsv}
+            onClick={() => fileInputRef.current?.click()}
+            className="flex min-h-[48px] w-full items-center justify-between py-2 text-left text-sm font-medium text-[var(--rd-text)] disabled:opacity-50"
+          >
+            <span>{importingCsv ? "Importing CSV…" : "Import CSV"}</span>
+            <Upload size={16} className="text-[var(--rd-muted)]" />
+          </button>
           <button
             type="button"
             onClick={onExportCsv}

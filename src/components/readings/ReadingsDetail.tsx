@@ -115,7 +115,7 @@ export function ReadingsDetail({
               onClick={() => onChangeChartRange(r)}
               className={`min-h-[32px] rounded-full px-3 text-xs font-semibold ${
                 chartRange === r
-                  ? "bg-[var(--rd-accent)] text-[#0C0F14]"
+                  ? "bg-[var(--rd-accent)] text-[var(--rd-on-accent)]"
                   : "text-[var(--rd-muted)] hover:text-[var(--rd-text)]"
               }`}
             >
@@ -170,7 +170,7 @@ export function ReadingsDetail({
       <button
         type="button"
         onClick={onAddReading}
-        className="min-h-[48px] w-full rounded-full bg-[var(--rd-accent)] text-sm font-semibold text-[#0C0F14]"
+        className="min-h-[48px] w-full rounded-full bg-[var(--rd-accent)] text-sm font-semibold text-[var(--rd-on-accent)]"
       >
         Add reading
       </button>

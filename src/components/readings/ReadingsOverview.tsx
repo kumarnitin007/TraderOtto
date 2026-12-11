@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Check, GripVertical, Plus } from "lucide-react";
+import { useRef } from "react";
+import { ArrowDown, ArrowUp, Check, GripVertical, Plus, Upload } from "lucide-react";
 import {
   ReadingsAreaChart,
   ReadingsRangeBar,
@@ -35,6 +36,7 @@ export function ReadingsOverview({
   onSelectSeries,
   onOpenAdd,
   onOpenTemplates,
+  onImportCsv,
 }: {
   series: ReadingSeries[];
   readingsBySeries: Map<string, ReadingEntry[]>;
@@ -46,7 +48,9 @@ export function ReadingsOverview({
   onSelectSeries: (id: string) => void;
   onOpenAdd: (seriesId?: string) => void;
   onOpenTemplates: () => void;
+  onImportCsv: (file: File) => void;
 }) {
+  const emptyFileRef = useRef<HTMLInputElement | null>(null);
   const todayLabel = new Date().toLocaleDateString(undefined, {
     weekday: "short",
     month: "short",
@@ -74,9 +78,27 @@ export function ReadingsOverview({
             <button
               type="button"
               onClick={onOpenTemplates}
-              className="min-h-[44px] rounded-full bg-[var(--rd-accent)] px-5 text-sm font-semibold text-[#0C0F14]"
+              className="min-h-[44px] rounded-full bg-[var(--rd-accent)] px-5 text-sm font-semibold text-[var(--rd-on-accent)]"
             >
               Browse templates
+            </button>
+            <input
+              ref={emptyFileRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportCsv(file);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => emptyFileRef.current?.click()}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--rd-border-strong)] bg-[var(--rd-dock)] px-5 text-sm font-semibold text-[var(--rd-text)]"
+            >
+              <Upload size={15} /> Import CSV
             </button>
           </div>
         </div>
@@ -132,7 +154,7 @@ export function ReadingsOverview({
           <button
             type="button"
             onClick={() => onOpenAdd(hero.id)}
-            className="hidden min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--rd-accent)] px-4 text-xs font-semibold text-[#0C0F14] lg:inline-flex"
+            className="hidden min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--rd-accent)] px-4 text-xs font-semibold text-[var(--rd-on-accent)] lg:inline-flex"
           >
             <Plus size={15} strokeWidth={2.5} /> Add reading
           </button>
@@ -195,7 +217,7 @@ export function ReadingsOverview({
                     onClick={() => onChangeChartRange(r)}
                     className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                       chartRange === r
-                        ? "bg-[var(--rd-accent)] text-[#0C0F14]"
+                        ? "bg-[var(--rd-accent)] text-[var(--rd-on-accent)]"
                         : "text-[var(--rd-muted)] hover:text-[var(--rd-text)]"
                     }`}
                   >

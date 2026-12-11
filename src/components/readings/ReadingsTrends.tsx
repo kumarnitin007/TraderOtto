@@ -38,7 +38,7 @@ export function ReadingsTrends({
               onClick={() => onChangeChartRange(r)}
               className={`min-h-[32px] rounded-full px-3 text-xs font-semibold ${
                 chartRange === r
-                  ? "bg-[var(--rd-accent)] text-[#0C0F14]"
+                  ? "bg-[var(--rd-accent)] text-[var(--rd-on-accent)]"
                   : "text-[var(--rd-muted)]"
               }`}
             >
