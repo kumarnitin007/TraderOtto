@@ -379,10 +379,14 @@ export function BrokerScreen({
     const byTicker = new Map<string, number>();
     for (const h of holdings) {
       if (h.kind === "stock" && h.cash) continue;
-      const sym = h.ticker.toUpperCase();
+      const sym = h.ticker.toUpperCase().trim();
+      // Exclude CUSIPs / Treasury bills / bond IDs (which contain digits)
+      if (!/^[A-Z]{1,5}([.-][A-Z])?$/.test(sym)) continue;
       byTicker.set(sym, (byTicker.get(sym) ?? 0) + h.value);
     }
-    return [...byTicker.entries()].map(([ticker, netValue]) => ({ ticker, netValue }));
+    return [...byTicker.entries()]
+      .map(([ticker, netValue]) => ({ ticker, netValue }))
+      .sort((a, b) => Math.abs(b.netValue) - Math.abs(a.netValue));
   }, [holdings]);
 
   const showAccount = selected.length > 1;
