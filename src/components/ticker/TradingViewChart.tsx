@@ -202,7 +202,7 @@ export function TradingViewChart({
     return best;
   };
 
-  const tradePins = useMemo(() => {
+  const tradePins = (() => {
     if (!showTrades || spySeries) return [];
     const pins: { idx: number; trade: Trade; win: boolean | null; label: string }[] = [];
     for (const t of tickerTrades) {
@@ -217,21 +217,20 @@ export function TradingViewChart({
       });
     }
     return pins;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showTrades, spySeries, tickerTrades, visible]);
+  })();
 
   // Open trade short strike lines
-  const openStrikes = useMemo(() => {
-    if (!showTrades || spySeries) return [];
-    return tickerTrades
-      .filter((t) => t.status === "open" && t.shortStrike != null)
-      .map((t) => ({
-        id: t.id,
-        price: t.shortStrike!,
-        label: `${t.strategy.slice(0, 3).toUpperCase()} $${t.shortStrike}`,
-      }))
-      .filter((s) => s.price >= minY && s.price <= maxY);
-  }, [showTrades, spySeries, tickerTrades, minY, maxY]);
+  const openStrikes =
+    !showTrades || spySeries
+      ? []
+      : tickerTrades
+          .filter((t) => t.status === "open" && t.shortStrike != null)
+          .map((t) => ({
+            id: t.id,
+            price: t.shortStrike!,
+            label: `${t.strategy.slice(0, 3).toUpperCase()} $${t.shortStrike}`,
+          }))
+          .filter((s) => s.price >= minY && s.price <= maxY);
 
   // RSI pane coordinates
   const rsiTop = mainH + 14;

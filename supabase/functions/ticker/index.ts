@@ -51,7 +51,7 @@ async function dailyChart(symbol: string, creds: ReturnType<typeof alpaca>) {
 async function yahooBehavior(symbol: string) {
   try {
     const res = await fetch(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5y&interval=1d&events=earn`,
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=10y&interval=1d&events=earn`,
       { headers: { "User-Agent": "Mozilla/5.0" } },
     );
     if (!res.ok) return null;
@@ -166,6 +166,97 @@ async function finnhubHistoricalEarnings(symbol: string) {
   return out;
 }
 
+const SEC_HEADERS = { "User-Agent": "TraderOtto/1.0 (contact@traderotto.app)" };
+let secCikMapPromise: Promise<Map<string, string>> | null = null;
+
+function getSecCikMap(): Promise<Map<string, string>> {
+  if (!secCikMapPromise) {
+    secCikMapPromise = fetch("https://www.sec.gov/files/company_tickers.json", { headers: SEC_HEADERS })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const map = new Map<string, string>();
+        if (data && typeof data === "object") {
+          for (const row of Object.values(data) as any[]) {
+            if (row?.ticker && row?.cik_str != null) {
+              map.set(String(row.ticker).toUpperCase(), String(row.cik_str).padStart(10, "0"));
+            }
+          }
+        }
+        return map;
+      })
+      .catch(() => new Map<string, string>());
+  }
+  return secCikMapPromise;
+}
+
+type EarningsItem = {
+  date: string;
+  epsActual?: number | null;
+  epsEstimate?: number | null;
+  surprisePct?: number | null;
+  quarter?: string | null;
+};
+
+async function secEdgarEarnings(symbol: string): Promise<EarningsItem[]> {
+  try {
+    const map = await getSecCikMap();
+    const cik = map.get(symbol.toUpperCase()) ?? map.get(symbol.toUpperCase().replace(".", "-"));
+    if (!cik) return [];
+    const res = await fetch(`https://data.sec.gov/submissions/CIK${cik}.json`, { headers: SEC_HEADERS });
+    if (!res.ok) return [];
+    const sub = await res.json();
+    const rec = sub?.filings?.recent;
+    if (!rec?.form || !rec?.filingDate) return [];
+
+    const k8Dates: string[] = [];
+    const q10Dates: string[] = [];
+    for (let i = 0; i < rec.form.length; i++) {
+      const form = String(rec.form[i] ?? "");
+      const date = String(rec.filingDate[i] ?? "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      if (form === "8-K" && String(rec.items?.[i] ?? "").includes("2.02")) {
+        k8Dates.push(date);
+      } else if (form === "10-Q" || form === "10-K") {
+        q10Dates.push(date);
+      }
+    }
+
+    const chosen = k8Dates.length >= 8 ? k8Dates : q10Dates;
+    // Dedupe dates within 20 days of each other (e.g. amended 8-K)
+    const sorted = [...chosen].sort();
+    const deduped: EarningsItem[] = [];
+    for (const date of sorted) {
+      const prev = deduped[deduped.length - 1];
+      if (prev) {
+        const gapDays = (Date.parse(date) - Date.parse(prev.date)) / 86_400_000;
+        if (gapDays < 20) continue;
+      }
+      deduped.push({ date, epsActual: null, epsEstimate: null, surprisePct: null, quarter: null });
+    }
+    return deduped;
+  } catch {
+    return [];
+  }
+}
+
+function mergeEarnings(primary: EarningsItem[], secondary: EarningsItem[]): EarningsItem[] {
+  const merged: EarningsItem[] = [...primary];
+  for (const item of secondary) {
+    const t = Date.parse(item.date);
+    if (!Number.isFinite(t)) continue;
+    const match = merged.find((m) => Math.abs(Date.parse(m.date) - t) <= 10 * 86_400_000);
+    if (match) {
+      if (match.epsActual == null && item.epsActual != null) match.epsActual = item.epsActual;
+      if (match.epsEstimate == null && item.epsEstimate != null) match.epsEstimate = item.epsEstimate;
+      if (match.surprisePct == null && item.surprisePct != null) match.surprisePct = item.surprisePct;
+      if (!match.quarter && item.quarter) match.quarter = item.quarter;
+    } else {
+      merged.push(item);
+    }
+  }
+  return merged.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 Deno.serve(async (request) => {
   const early = preflight(request);
   if (early) return early;
@@ -174,12 +265,14 @@ Deno.serve(async (request) => {
   if (!/^[A-Z.-]{1,10}$/.test(symbol)) return json({ error: "invalid_symbol" }, 400);
   if (url.searchParams.get("behavior") === "1") {
     const creds = alpaca();
-    const [yahoo, fhEarnings] = await Promise.all([
+    const [yahoo, fhEarnings, secEarnings] = await Promise.all([
       yahooBehavior(symbol),
       finnhubHistoricalEarnings(symbol),
+      secEdgarEarnings(symbol),
     ]);
     const bars = yahoo?.bars?.length ? yahoo.bars : await alpacaHistoryBars(symbol, creds);
-    const earningsList = yahoo?.earnings?.length ? yahoo.earnings : fhEarnings;
+    const baseEarnings = yahoo?.earnings?.length ? yahoo.earnings : fhEarnings;
+    const earningsList = mergeEarnings(baseEarnings, secEarnings);
     return json({
       symbol,
       bars,

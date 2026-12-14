@@ -132,6 +132,7 @@ export function StockBehaviorModal({
   );
   const [loading, setLoading] = useState(!peekStockBehavior(upper));
   const [error, setError] = useState("");
+  const [cycleWindow, setCycleWindow] = useState<8 | 20 | 40>(20);
   const [hiddenCycles, setHiddenCycles] = useState<Set<string>>(() => new Set());
   const [hoveredCycle, setHoveredCycle] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -213,8 +214,8 @@ export function StockBehaviorModal({
   );
 
   const cyclesAnalysis = useMemo(
-    () => (data ? buildEarningsCycles(data.bars, data.earnings, 8) : null),
-    [data]
+    () => (data ? buildEarningsCycles(data.bars, data.earnings, cycleWindow) : null),
+    [data, cycleWindow]
   );
   const envelopes = useMemo(() => (data ? buildDteEnvelopes(data.bars.slice(-504)) : []), [data]);
   const vol = useMemo(() => (data ? buildVolatilityRegime(data.bars.slice(-504)) : null), [data]);
@@ -495,8 +496,33 @@ export function StockBehaviorModal({
                     cycle against past quarters and the median path.
                   </p>
                 </div>
+                <div className="flex items-center gap-1 rounded-full bg-otto-bg p-1">
+                  {(
+                    [
+                      { count: 8 as const, label: "2Y (8Q)" },
+                      { count: 20 as const, label: "5Y (20Q)" },
+                      { count: 40 as const, label: "10Y (40Q)" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.count}
+                      type="button"
+                      onClick={() => {
+                        setCycleWindow(opt.count);
+                        setHiddenCycles(new Set());
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        cycleWindow === opt.count
+                          ? "bg-otto-text text-otto-bg"
+                          : "text-otto-text-dim hover:text-otto-text"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
                 {cyclesAnalysis && cyclesAnalysis.cycles.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex w-full flex-wrap items-center gap-1.5">
                     {cyclesAnalysis.cycles.map((cycle, idx) => {
                       const color = cycle.isCurrent
                         ? "rgb(var(--otto-green))"
