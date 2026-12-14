@@ -160,8 +160,9 @@ export function LifeTodayScreen({
       {loading ? (
         <p className="text-sm text-otto-text-dim">Loading today…</p>
       ) : (
-        <>
-          <section className="mb-4 rounded-2xl bg-otto-surface px-4 py-3">
+        <div className="flex flex-col gap-4 desk:grid desk:grid-cols-2 desk:items-start">
+          <div className="flex flex-col gap-4">
+          <section className="rounded-2xl bg-otto-surface px-4 py-3">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-otto-text-faint">
@@ -185,7 +186,7 @@ export function LifeTodayScreen({
             </div>
           </section>
 
-          <section className="mb-4">
+          <section>
             <div className="mb-2 flex items-center justify-between gap-3">
               <span className="text-[13px] font-extrabold">Milestones</span>
               <div className="flex rounded-full bg-otto-surface p-1">
@@ -238,6 +239,8 @@ export function LifeTodayScreen({
               )}
             </div>
           </section>
+          </div>
+          <div className="flex flex-col gap-4">
 
           <TodaySection title="Dates" count={dateRows.length} onOpen={onOpenDates}>
             {dateRows.length ? (
@@ -352,7 +355,8 @@ export function LifeTodayScreen({
               <EmptyRow text="No due or overdue to-dos" done />
             )}
           </TodaySection>
-        </>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -376,7 +380,7 @@ function TodaySection({
   children: ReactNode;
 }) {
   return (
-    <section className="mb-4">
+    <section>
       <button
         type="button"
         onClick={onOpen}

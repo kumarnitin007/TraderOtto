@@ -5,6 +5,7 @@ import { CalendarHeart, EyeOff, Pencil, Plus, Star, Trash2, X } from "lucide-rea
 import { ActionSheet, SheetAction } from "@/components/ui/ActionSheet";
 import { LifeBillsScreen } from "@/components/life/LifeBillsScreen";
 import { LifeBottomNav } from "@/components/life/LifeBottomNav";
+import { LIFE_COLORS, LifeDatesOverview, type LifeDateRow } from "@/components/life/LifeDatesOverview";
 import { LifeListsScreen } from "@/components/life/LifeListsScreen";
 import { LifeSettingsScreen } from "@/components/life/LifeSettingsScreen";
 import { LifeTasksScreen } from "@/components/life/LifeTasksScreen";
@@ -29,13 +30,7 @@ import { lifeExportCsv, lifeExportJson, type LifeExportOptions } from "@/lib/lif
 import type { LifeCategory, LifeInput, LifeItem, LifeListItemInput, LifeTaskInput } from "@/types/life";
 import { EMPTY_LIFE_INPUT, LIFE_CATEGORIES } from "@/types/life";
 
-const COLORS: Record<LifeCategory, string> = {
-  birthday: "#3f68a0",
-  anniversary: "#bd5038",
-  holiday: "#75507a",
-  special: "#3e8179",
-  other: "#ad7d22",
-};
+const COLORS = LIFE_COLORS;
 
 type Filter = "all" | LifeCategory | "milestones";
 
@@ -104,6 +99,15 @@ export function LifeWorkspace() {
       }))
       .filter((group) => group.rows.length);
   }, [visible]);
+
+  const datedRows = useMemo<LifeDateRow[]>(
+    () =>
+      items
+        .map((item) => ({ item, days: lifeDaysUntil(item) }))
+        .sort((a, b) => a.days - b.days || a.item.name.localeCompare(b.item.name)),
+    [items],
+  );
+  const milestoneRows = useMemo(() => datedRows.filter((row) => row.item.milestone), [datedRows]);
 
   async function onSave(input: LifeInput) {
     setBusy(true);
@@ -227,8 +231,10 @@ export function LifeWorkspace() {
     );
   }
 
+  const wideDesktop = tab === "today" || tab === "dates";
+
   return (
-    <div className="mx-auto max-w-[720px] pb-8">
+    <div className={`mx-auto pb-8 max-w-[720px] ${wideDesktop ? "desk:max-w-[960px]" : ""}`}>
       {tab === "today" ? (
         <LifeTodayScreen
           dates={items}
@@ -332,6 +338,8 @@ export function LifeWorkspace() {
         </button>
       </div>
 
+      <LifeDatesOverview rows={datedRows} milestones={milestoneRows} />
+
       <div className="mb-4 overflow-x-auto">
         <div className="flex w-max gap-2">
           {(
@@ -381,7 +389,7 @@ export function LifeWorkspace() {
             <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-otto-text-faint">
               {group.label}
             </h2>
-            <div className="overflow-hidden rounded-2xl bg-otto-surface">
+            <div className="overflow-hidden rounded-2xl bg-otto-surface desk:grid desk:grid-cols-2">
               {group.rows.map(({ item, days }) => {
                 const occasion = lifeOccasionLabel(item);
                 const hiddenDays = milestoneHideDaysLeft(item.id);
@@ -390,7 +398,7 @@ export function LifeWorkspace() {
                     key={item.id}
                     type="button"
                     onClick={() => setSelected(item)}
-                    className="flex w-full items-center gap-3 border-b border-otto-divider px-3 py-3 text-left last:border-b-0"
+                    className="flex w-full items-center gap-3 border-b border-otto-divider px-3 py-3 text-left last:border-b-0 desk:border-b desk:odd:border-r"
                   >
                     <span
                       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[12px] font-extrabold text-white"
