@@ -242,6 +242,7 @@ export function LifeWorkspace() {
           checks={checks}
           lists={lists}
           listItems={listItems}
+          bills={bills}
           loading={loading}
           errors={[error, taskError, listError].filter(Boolean)}
           readonly={readonly}
@@ -262,6 +263,7 @@ export function LifeWorkspace() {
           onOpenDates={() => setTab("dates")}
           onOpenTasks={() => setTab("tasks")}
           onOpenLists={() => setTab("lists")}
+          onOpenBills={() => setTab("bills")}
         />
       ) : tab === "tasks" ? (
         <LifeTasksScreen
