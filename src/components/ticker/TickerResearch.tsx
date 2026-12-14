@@ -5,6 +5,7 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 import { fmtDate } from "@/lib/pnl";
 import type { TickerDetails } from "@/types/tickerDetails";
 import { TickerPriceChart, type ChartLevel } from "@/components/ticker/TickerPriceChart";
+import { StockBehaviorLauncher } from "@/components/ticker/StockBehaviorModal";
 
 export function TickerResearch({
   details,
@@ -21,6 +22,7 @@ export function TickerResearch({
   return (
     <>
       <TickerPriceChart chart={details.chart} levels={levels} />
+      <StockBehaviorLauncher symbol={details.symbol} spotPrice={details.price} />
       {details.company && (
         <section className="mt-6">
           <Title>Company</Title>

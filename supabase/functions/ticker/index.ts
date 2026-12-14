@@ -48,12 +48,142 @@ async function dailyChart(symbol: string, creds: ReturnType<typeof alpaca>) {
   });
 }
 
+async function yahooBehavior(symbol: string) {
+  try {
+    const res = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d&events=earn`,
+      { headers: { "User-Agent": "Mozilla/5.0" } },
+    );
+    if (!res.ok) return null;
+    const payload = await res.json();
+    const result = payload?.chart?.result?.[0];
+    if (!result) return null;
+    const timestamps: number[] = result.timestamp ?? [];
+    const quote = result.indicators?.quote?.[0] ?? {};
+    const opens: Array<number | null> = quote.open ?? [];
+    const highs: Array<number | null> = quote.high ?? [];
+    const lows: Array<number | null> = quote.low ?? [];
+    const closes: Array<number | null> = quote.close ?? [];
+
+    const bars: { t: string; open: number; high: number; low: number; close: number }[] = [];
+    for (let i = 0; i < timestamps.length; i++) {
+      const c = closes[i];
+      if (typeof c !== "number" || !Number.isFinite(c) || c <= 0) continue;
+      const o = typeof opens[i] === "number" && Number.isFinite(opens[i]) ? opens[i]! : c;
+      const h = typeof highs[i] === "number" && Number.isFinite(highs[i]) ? highs[i]! : c;
+      const l = typeof lows[i] === "number" && Number.isFinite(lows[i]) ? lows[i]! : c;
+      const t = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
+      bars.push({ t, open: o, high: h, low: l, close: c });
+    }
+
+    const earnEvents = result.events?.earnings ?? {};
+    const earningsList: { date: string; epsActual?: number | null; epsEstimate?: number | null; surprisePct?: number | null; quarter?: string | null }[] = [];
+    for (const raw of Object.values(earnEvents) as any[]) {
+      const ts = typeof raw?.date === "number" ? raw.date : null;
+      if (!ts) continue;
+      const date = new Date(ts * 1000).toISOString().slice(0, 10);
+      const actual = typeof raw.epsactual === "number" ? raw.epsactual : null;
+      const estimate = typeof raw.epsestimate === "number" ? raw.epsestimate : null;
+      const surprisePct =
+        actual != null && estimate != null && estimate !== 0
+          ? ((actual - estimate) / Math.abs(estimate)) * 100
+          : null;
+      earningsList.push({ date, epsActual: actual, epsEstimate: estimate, surprisePct, quarter: null });
+    }
+
+    return { bars, earnings: earningsList };
+  } catch {
+    return null;
+  }
+}
+
+async function alpacaHistoryBars(symbol: string, creds: ReturnType<typeof alpaca>) {
+  if (!creds.configured) return [];
+  const start = new Date();
+  start.setUTCFullYear(start.getUTCFullYear() - 2);
+  const url = new URL("/v2/stocks/bars", creds.dataUrl);
+  url.searchParams.set("symbols", symbol);
+  url.searchParams.set("timeframe", "1Day");
+  url.searchParams.set("start", start.toISOString());
+  url.searchParams.set("limit", "1000");
+  url.searchParams.set("adjustment", "all");
+  const response = await fetch(url, { headers: creds.headers });
+  if (!response.ok) return [];
+  const bars = (await response.json()).bars?.[symbol] ?? [];
+  return bars.map((bar: any) => ({
+    t: String(bar.t).slice(0, 10),
+    open: bar.o,
+    high: bar.h,
+    low: bar.l,
+    close: bar.c,
+  }));
+}
+
+async function finnhubHistoricalEarnings(symbol: string) {
+  const now = new Date();
+  const twoYearsAgo = new Date(now);
+  twoYearsAgo.setUTCFullYear(twoYearsAgo.getUTCFullYear() - 2);
+  const [surprises, calendar] = await Promise.all([
+    finnhub(`/stock/earnings?symbol=${symbol}&limit=10`),
+    finnhub(
+      `/calendar/earnings?from=${twoYearsAgo.toISOString().slice(0, 10)}&to=${now.toISOString().slice(0, 10)}&symbol=${symbol}`,
+    ),
+  ]);
+  const out: { date: string; epsActual?: number | null; epsEstimate?: number | null; surprisePct?: number | null; quarter?: string | null }[] = [];
+  if (Array.isArray(calendar?.earningsCalendar)) {
+    for (const row of calendar.earningsCalendar) {
+      if (!row?.date) continue;
+      const actual = typeof row.epsActual === "number" ? row.epsActual : null;
+      const estimate = typeof row.epsEstimate === "number" ? row.epsEstimate : null;
+      const surprisePct =
+        actual != null && estimate != null && estimate !== 0
+          ? ((actual - estimate) / Math.abs(estimate)) * 100
+          : null;
+      out.push({
+        date: String(row.date),
+        epsActual: actual,
+        epsEstimate: estimate,
+        surprisePct,
+        quarter: row.quarter && row.year ? `Q${row.quarter} ${row.year}` : null,
+      });
+    }
+  }
+  if (out.length === 0 && Array.isArray(surprises)) {
+    for (const row of surprises) {
+      if (!row?.period) continue;
+      out.push({
+        date: String(row.period),
+        epsActual: typeof row.actual === "number" ? row.actual : null,
+        epsEstimate: typeof row.estimate === "number" ? row.estimate : null,
+        surprisePct: typeof row.surprisePercent === "number" ? row.surprisePercent : null,
+        quarter: row.quarter && row.year ? `Q${row.quarter} ${row.year}` : null,
+      });
+    }
+  }
+  return out;
+}
+
 Deno.serve(async (request) => {
   const early = preflight(request);
   if (early) return early;
   const url = new URL(request.url);
   const symbol = (url.searchParams.get("symbol") ?? "").toUpperCase();
   if (!/^[A-Z.-]{1,10}$/.test(symbol)) return json({ error: "invalid_symbol" }, 400);
+  if (url.searchParams.get("behavior") === "1") {
+    const creds = alpaca();
+    const [yahoo, fhEarnings] = await Promise.all([
+      yahooBehavior(symbol),
+      finnhubHistoricalEarnings(symbol),
+    ]);
+    const bars = yahoo?.bars?.length ? yahoo.bars : await alpacaHistoryBars(symbol, creds);
+    const earningsList = yahoo?.earnings?.length ? yahoo.earnings : fhEarnings;
+    return json({
+      symbol,
+      bars,
+      earnings: earningsList,
+      source: yahoo?.bars?.length ? "yahoo" : bars.length ? "alpaca" : "unavailable",
+    });
+  }
   const lite = url.searchParams.get("lite") ?? "";
   if (lite) {
     const [next, profile] = await Promise.all([
