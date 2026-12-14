@@ -11,6 +11,7 @@ import {
   Pencil,
   Pin,
   Plus,
+  Search,
   Settings,
   Star,
   StickyNote,
@@ -32,12 +33,15 @@ import { useLife } from "@/hooks/useLife";
 import { ModuleNav } from "@/components/nav/ModuleNav";
 import { useScreenOption } from "@/hooks/useScreenOption";
 import {
+  dayOfMonth,
+  formatFullEntryDate,
+  groupEntriesByMonth,
   journalStreak,
-  mondayOf,
   noteTitle,
   onThisDay,
   orderedNotes,
   promptForDay,
+  weekStripDays,
 } from "@/lib/journal";
 import { LIFE_CATEGORY_LABEL, lifeOccasionLabel, lifeOnThisDay } from "@/lib/life";
 import {
@@ -64,12 +68,21 @@ const TABS: { id: JournalTab; label: string; icon: LucideIcon }[] = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
+const QUICK_STARTERS = [
+  { label: "Today I learned", prefix: "Today I learned ", tag: "" },
+  { label: "Progress on Otto", prefix: "Progress on Otto\n", tag: "Otto" },
+  { label: "Gratitude", prefix: "Grateful for ", tag: "gratitude" },
+  { label: "Book notes", prefix: "Book notes\n", tag: "books" },
+] as const;
+
 export function JournalWorkspace() {
   const journal = useJournal();
   const life = useLife();
   const [editing, setEditing] = useState<JournalEntry | null>(null);
   const [picked, setPicked] = useState<JournalEntry | null>(null);
   const [viewing, setViewing] = useState<JournalEntry | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [draftSeed, setDraftSeed] = useState<{ body?: string; tag?: string } | null>(null);
   const [tab, setTab] = useScreenOption("journalTab");
   const [prefs, setPrefs] = useState<JournalPrefs>(readJournalPreferences);
   const [booksPrefs, setBooksPrefs] = useState<BooksPreferences>(() =>
@@ -77,6 +90,7 @@ export function JournalWorkspace() {
       ? { audience: "", likedGenres: "", avoid: "", readerNotes: "", catalogs: [], logFinishedBooks: true }
       : readBooksPreferences()
   );
+
   useEffect(() => {
     const syncJournal = () => setPrefs(readJournalPreferences());
     const syncBooks = () => setBooksPrefs(readBooksPreferences());
@@ -87,10 +101,44 @@ export function JournalWorkspace() {
       window.removeEventListener(BOOKS_PREFERENCES_EVENT, syncBooks);
     };
   }, []);
+
+  // Keyboard shortcut: press "n" when not typing to start a new entry
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "n") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setEditing(null);
+      setDraftSeed(null);
+      setTab("add");
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setTab]);
+
   const today = todayISO();
-  const entries = journal.entries.filter((item) => item.kind === "entry");
-  const notes = orderedNotes(journal.entries.filter((item) => item.kind === "note"));
-  const streak = journalStreak(entries.map((item) => item.entryDate), today);
+  const entries = useMemo(
+    () => journal.entries.filter((item) => item.kind === "entry"),
+    [journal.entries]
+  );
+  const notes = useMemo(
+    () => orderedNotes(journal.entries.filter((item) => item.kind === "note")),
+    [journal.entries]
+  );
+  const streak = journalStreak(
+    entries.map((item) => item.entryDate),
+    today
+  );
   const tags = useMemo(
     () => Array.from(new Set(journal.entries.flatMap((item) => item.tags))).slice(0, 12),
     [journal.entries]
@@ -101,8 +149,16 @@ export function JournalWorkspace() {
     writeJournalPreferences(next);
   }
 
+  function startNewEntry(seed?: { body?: string; tag?: string }) {
+    setEditing(null);
+    setDraftSeed(seed ?? null);
+    setTab("add");
+  }
+
   function move(note: JournalEntry, direction: -1 | 1) {
-    const group = notes.filter((item) => item.pinned === note.pinned && item.favorite === note.favorite);
+    const group = notes.filter(
+      (item) => item.pinned === note.pinned && item.favorite === note.favorite
+    );
     const index = group.findIndex((item) => item.id === note.id);
     const neighbor = group[index + direction];
     if (!neighbor) return;
@@ -110,8 +166,14 @@ export function JournalWorkspace() {
     void journal.update(neighbor.id, { sortOrder: note.sortOrder });
   }
 
+  const isEntriesSplit = tab === "entries" && !editing;
+
   return (
-    <div className="mx-auto max-w-[720px] pb-28">
+    <div
+      className={`${
+        isEntriesSplit ? "mx-auto max-w-[1040px]" : "mx-auto max-w-[720px]"
+      } pb-28`}
+    >
       {journal.error && (
         <p className="mb-3 rounded-xl bg-otto-red-soft px-3.5 py-3 text-[12px] text-otto-red">
           {journal.error}
@@ -134,30 +196,68 @@ export function JournalWorkspace() {
             setEditing(null);
           }}
         />
-      ) : tab === "entries" && (
-        <EntriesScreen
-          entries={entries}
-          today={today}
-          streak={streak}
-          showStreak={prefs.showStreak}
-          loading={journal.loading}
-          onOpen={setPicked}
-        />
+      ) : (
+        tab === "entries" && (
+          <EntriesScreen
+            entries={entries}
+            today={today}
+            streak={streak}
+            showStreak={prefs.showStreak}
+            loading={journal.loading}
+            readonly={journal.readonly}
+            selectedId={selectedId}
+            onSelectId={setSelectedId}
+            onOpenMobile={setPicked}
+            onEdit={setEditing}
+            onStartNew={startNewEntry}
+            onTogglePin={(entry) =>
+              void journal.update(entry.id, { pinned: !entry.pinned })
+            }
+            onAddTag={(entry, nextTag) => {
+              const cleaned = nextTag.trim().replace(/^#/, "");
+              if (!cleaned || entry.tags.includes(cleaned)) return;
+              void journal.update(entry.id, { tags: [...entry.tags, cleaned] });
+            }}
+            onAppendToEntry={async (entry, extra) => {
+              const text = extra.trim();
+              if (!text) return;
+              await journal.update(entry.id, { body: `${entry.body}\n\n${text}` });
+            }}
+            onQuickCreate={async (text, tag) => {
+              const body = text.trim();
+              if (!body) return;
+              const created = await journal.add({
+                kind: "entry",
+                body,
+                entryDate: today,
+                prompt: "",
+                tags: tag ? [tag] : [],
+              });
+              if (created?.id) setSelectedId(created.id);
+            }}
+            onDelete={(entry) => {
+              if (window.confirm("Remove this entry?")) {
+                void journal.remove(entry.id);
+                if (selectedId === entry.id) setSelectedId(null);
+              }
+            }}
+          />
+        )
       )}
       {tab === "notes" && !editing && (
-        <NotesScreen
-          notes={notes}
-          loading={journal.loading}
-          onOpen={setPicked}
-        />
+        <NotesScreen notes={notes} loading={journal.loading} onOpen={setPicked} />
       )}
       {tab === "add" && !editing && (
         <Composer
+          key={draftSeed ? `${draftSeed.body ?? ""}|${draftSeed.tag ?? ""}` : "blank"}
+          seed={draftSeed ?? undefined}
           tags={prefs.suggestTags ? tags : []}
           showPrompt={prefs.promptOfDay}
           readonly={journal.readonly}
           onSave={async (input) => {
-            await journal.add(input);
+            const created = await journal.add(input);
+            setDraftSeed(null);
+            if (created?.id && input.kind === "entry") setSelectedId(created.id);
             setTab(input.kind === "note" ? "notes" : "entries");
           }}
         />
@@ -182,7 +282,18 @@ export function JournalWorkspace() {
           }}
         />
       )}
-      <ModuleNav workspace="journal" label="Journal navigation" items={TABS} active={tab} onSelect={setTab} />
+      <ModuleNav
+        workspace="journal"
+        label="Journal navigation"
+        items={TABS}
+        active={tab}
+        onSelect={(next) => {
+          if (next === "add") setDraftSeed(null);
+          setEditing(null);
+          setTab(next);
+        }}
+        centerActionId="add"
+      />
       {picked && (
         <ActionSheet
           title={noteTitle(picked.body).title}
@@ -190,14 +301,58 @@ export function JournalWorkspace() {
           icon={picked.kind === "note" ? StickyNote : NotebookPen}
           onClose={() => setPicked(null)}
         >
-          <SheetAction icon={Maximize2} label="View" onClick={() => { setViewing(picked); setPicked(null); }} />
-          <SheetAction icon={Pencil} label="Edit" onClick={() => { setEditing(picked); setPicked(null); }} />
+          <SheetAction
+            icon={Maximize2}
+            label="View"
+            onClick={() => {
+              setViewing(picked);
+              setPicked(null);
+            }}
+          />
+          <SheetAction
+            icon={Pencil}
+            label="Edit"
+            onClick={() => {
+              setEditing(picked);
+              setPicked(null);
+            }}
+          />
           {picked.kind === "note" && (
             <>
-              <SheetAction icon={Pin} label={picked.pinned ? "Unpin" : "Pin"} filled={picked.pinned} onClick={() => { void journal.update(picked.id, { pinned: !picked.pinned }); setPicked(null); }} />
-              <SheetAction icon={Star} label={picked.favorite ? "Unfavorite" : "Favorite"} filled={picked.favorite} onClick={() => { void journal.update(picked.id, { favorite: !picked.favorite }); setPicked(null); }} />
-              <SheetAction icon={ArrowUp} label="Move up" onClick={() => { move(picked, -1); setPicked(null); }} />
-              <SheetAction icon={ArrowDown} label="Move down" onClick={() => { move(picked, 1); setPicked(null); }} />
+              <SheetAction
+                icon={Pin}
+                label={picked.pinned ? "Unpin" : "Pin"}
+                filled={picked.pinned}
+                onClick={() => {
+                  void journal.update(picked.id, { pinned: !picked.pinned });
+                  setPicked(null);
+                }}
+              />
+              <SheetAction
+                icon={Star}
+                label={picked.favorite ? "Unfavorite" : "Favorite"}
+                filled={picked.favorite}
+                onClick={() => {
+                  void journal.update(picked.id, { favorite: !picked.favorite });
+                  setPicked(null);
+                }}
+              />
+              <SheetAction
+                icon={ArrowUp}
+                label="Move up"
+                onClick={() => {
+                  move(picked, -1);
+                  setPicked(null);
+                }}
+              />
+              <SheetAction
+                icon={ArrowDown}
+                label="Move down"
+                onClick={() => {
+                  move(picked, 1);
+                  setPicked(null);
+                }}
+              />
             </>
           )}
           <SheetAction
@@ -214,17 +369,51 @@ export function JournalWorkspace() {
       {viewing && (
         <div className="fixed inset-0 z-40 overflow-y-auto bg-otto-bg">
           <header className="sticky top-0 z-10 flex items-center justify-between border-b border-otto-divider bg-otto-bg/95 px-3 py-3 backdrop-blur">
-            <button type="button" onClick={() => setViewing(null)} className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface" aria-label="Close">
+            <button
+              type="button"
+              onClick={() => setViewing(null)}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface"
+              aria-label="Close"
+            >
               <X size={18} />
             </button>
             <b className="text-[15px]">{viewing.kind === "note" ? "Note" : "Entry"}</b>
-            <button type="button" onClick={() => { setEditing(viewing); setViewing(null); }} className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface" aria-label="Edit">
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(viewing);
+                setViewing(null);
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface"
+              aria-label="Edit"
+            >
               <Pencil size={16} />
             </button>
           </header>
           <main className="mx-auto w-full max-w-[720px] px-[18px] py-7 pb-12">
-            <p className="text-[12px] font-bold uppercase tracking-wide text-otto-text-faint">{fmtDate(viewing.entryDate)}</p>
-            <p className="mt-3 whitespace-pre-wrap text-[16px] leading-relaxed">{viewing.body}</p>
+            <p className="text-[12px] font-bold uppercase tracking-wide text-otto-text-faint">
+              {formatFullEntryDate(viewing.entryDate)}
+            </p>
+            <h1 className="mt-2 text-[24px] font-extrabold leading-snug">
+              {noteTitle(viewing.body).title}
+            </h1>
+            {viewing.tags.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {viewing.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full border border-otto-divider bg-otto-surface px-2.5 py-0.5 text-[11px] font-semibold text-otto-text-dim"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+            {noteTitle(viewing.body).rest && (
+              <p className="mt-4 whitespace-pre-wrap text-[16px] leading-relaxed">
+                {noteTitle(viewing.body).rest}
+              </p>
+            )}
           </main>
         </div>
       )}
@@ -238,99 +427,527 @@ function EntriesScreen({
   streak,
   showStreak,
   loading,
-  onOpen,
+  readonly,
+  selectedId,
+  onSelectId,
+  onOpenMobile,
+  onEdit,
+  onStartNew,
+  onTogglePin,
+  onAddTag,
+  onAppendToEntry,
+  onQuickCreate,
+  onDelete,
 }: {
   entries: JournalEntry[];
   today: string;
   streak: number;
   showStreak: boolean;
   loading: boolean;
-  onOpen: (entry: JournalEntry) => void;
+  readonly: boolean;
+  selectedId: string | null;
+  onSelectId: (id: string) => void;
+  onOpenMobile: (entry: JournalEntry) => void;
+  onEdit: (entry: JournalEntry) => void;
+  onStartNew: (seed?: { body?: string; tag?: string }) => void;
+  onTogglePin: (entry: JournalEntry) => void;
+  onAddTag: (entry: JournalEntry, tag: string) => void;
+  onAppendToEntry: (entry: JournalEntry, text: string) => Promise<void>;
+  onQuickCreate: (text: string, tag?: string) => Promise<void>;
+  onDelete: (entry: JournalEntry) => void;
 }) {
-  const weekStart = mondayOf(today);
-  const week = entries.filter((entry) => entry.entryDate >= weekStart);
-  const earlier = entries.filter((entry) => entry.entryDate < weekStart);
-  const recent = Array.from({ length: 7 }, (_, index) => offsetDay(today, index - 6));
+  const [query, setQuery] = useState("");
+  const [activeTag, setActiveTag] = useState<string>("all");
+  const [addingTag, setAddingTag] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
+  const [quickText, setQuickText] = useState("");
+  const [quickBusy, setQuickBusy] = useState(false);
+
+  const entryTags = useMemo(
+    () => Array.from(new Set(entries.flatMap((e) => e.tags))).slice(0, 12),
+    [entries]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return entries.filter((entry) => {
+      if (activeTag !== "all" && !entry.tags.includes(activeTag)) return false;
+      if (!q) return true;
+      return (
+        entry.body.toLowerCase().includes(q) ||
+        entry.tags.some((t) => t.toLowerCase().includes(q)) ||
+        entry.entryDate.includes(q)
+      );
+    });
+  }, [entries, query, activeTag]);
+
+  const monthGroups = useMemo(() => groupEntriesByMonth(filtered), [filtered]);
+  const weekDays = useMemo(() => weekStripDays(today), [today]);
+  const entryDates = useMemo(() => new Set(entries.map((e) => e.entryDate)), [entries]);
+  const wroteThisWeek = weekDays.some((d) => entryDates.has(d.iso));
+
+  const selectedEntry = useMemo(() => {
+    if (filtered.length === 0) return null;
+    return filtered.find((e) => e.id === selectedId) ?? filtered[0];
+  }, [filtered, selectedId]);
+
+  const selectedParts = selectedEntry ? noteTitle(selectedEntry.body) : null;
+
+  async function submitQuick(mode: "append" | "new") {
+    if (!quickText.trim() || readonly) return;
+    setQuickBusy(true);
+    try {
+      if (mode === "append" && selectedEntry) {
+        await onAppendToEntry(selectedEntry, quickText);
+      } else {
+        await onQuickCreate(quickText);
+      }
+      setQuickText("");
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+
   return (
-    <section>
-      <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Journal</h1>
-      {showStreak && (
-        <div className="mt-4 flex items-center justify-between rounded-2xl bg-otto-surface px-4 py-4">
+    <section className="desk:grid desk:grid-cols-[340px_minmax(0,1fr)] desk:gap-0">
+      {/* Left/Middle Column: List Pane (Full width on mobile, 340px sidebar list on desktop) */}
+      <div className="min-w-0 desk:border-r desk:border-otto-divider desk:pr-6">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="text-[28px] font-black leading-none">{streak}</div>
-            <div className="mt-1 text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
-              Day streak
-            </div>
+            <p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-otto-text-faint desk:hidden">
+              {formatFullEntryDate(today)}
+            </p>
+            <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.4px]">
+              Journal
+            </h1>
           </div>
-          <div className="flex gap-1.5" aria-label="Last seven days">
-            {recent.map((day) => (
-              <span
-                key={day}
-                className={`h-2.5 w-2.5 rounded-full ${
-                  entries.some((entry) => entry.entryDate === day) ? "bg-otto-green" : "bg-otto-divider"
-                }`}
-              />
+          <div className="flex items-center gap-2 pt-1">
+            {showStreak && (
+              <span className="rounded-full bg-otto-surface px-3 py-1 text-[11.5px] font-semibold text-otto-green desk:bg-transparent desk:px-0">
+                {streak}-day streak
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={readonly}
+              onClick={() => onStartNew()}
+              className="hidden items-center gap-1.5 rounded-full bg-otto-green px-3 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-40 desk:inline-flex"
+            >
+              <Plus size={14} strokeWidth={2.5} />
+              <span>New</span>
+              <kbd className="ml-0.5 rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-bold">
+                N
+              </kbd>
+            </button>
+          </div>
+        </div>
+
+        {/* Search input */}
+        <div className="relative mt-3">
+          <Search
+            size={14}
+            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-otto-text-faint"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search entries"
+            aria-label="Search entries"
+            className="w-full rounded-xl border border-otto-divider bg-otto-bg py-2 pl-9 pr-3 text-[13px] text-otto-text placeholder:text-otto-text-faint"
+          />
+        </div>
+
+        {/* Mobile "What's on your mind?" quick-start card */}
+        <div className="mt-3 rounded-2xl border border-otto-divider bg-otto-bg p-3.5 shadow-sm desk:hidden">
+          <button
+            type="button"
+            disabled={readonly}
+            onClick={() => onStartNew()}
+            className="block w-full text-left text-[15px] font-semibold text-otto-text disabled:opacity-40"
+          >
+            What&apos;s on your mind?
+          </button>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {QUICK_STARTERS.slice(0, 3).map((starter) => (
+              <button
+                key={starter.label}
+                type="button"
+                disabled={readonly}
+                onClick={() =>
+                  onStartNew({ body: starter.prefix, tag: starter.tag })
+                }
+                className="rounded-full border border-otto-divider bg-otto-surface/60 px-3 py-1 text-[11.5px] font-medium text-otto-text-dim hover:text-otto-text"
+              >
+                {starter.label}
+              </button>
             ))}
           </div>
         </div>
-      )}
-      <EntryGroup title="This week" entries={week} empty={loading ? "Loading entries…" : "Nothing written this week yet."} onOpen={onOpen} />
-      {earlier.length > 0 && <EntryGroup title="Earlier" entries={earlier} onOpen={onOpen} />}
-    </section>
-  );
-}
 
-function EntryGroup({
-  title,
-  entries,
-  empty,
-  onOpen,
-}: {
-  title: string;
-  entries: JournalEntry[];
-  empty?: string;
-  onOpen: (entry: JournalEntry) => void;
-}) {
-  return (
-    <div className="mt-5">
-      <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
-        {title}
-      </p>
-      {entries.length === 0 && empty && (
-        <p className="rounded-2xl bg-otto-surface px-4 py-5 text-[13px] text-otto-text-dim">{empty}</p>
-      )}
-      <div className="space-y-2">
-        {entries.map((entry) => {
-          const { title, rest } = noteTitle(entry.body);
-          return (
-            <button key={entry.id} type="button" onClick={() => onOpen(entry)} className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left">
-              <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">
-                {fmtDate(entry.entryDate)}
+        {/* Tag filter pills */}
+        {entryTags.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTag("all")}
+              className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors ${
+                activeTag === "all"
+                  ? "bg-otto-text text-otto-bg"
+                  : "border border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text"
+              }`}
+            >
+              All
+            </button>
+            {entryTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setActiveTag(activeTag === tag ? "all" : tag)}
+                className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors ${
+                  activeTag === tag
+                    ? "bg-otto-text text-otto-bg"
+                    : "border border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text"
+                }`}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* 7-day week strip: desktop compact card, mobile open strip */}
+        {showStreak && (
+          <>
+            <div className="mt-3 hidden items-center gap-3 rounded-2xl bg-otto-surface px-3.5 py-3 desk:flex">
+              <div className="flex shrink-0 gap-1.5" aria-label="This week">
+                {weekDays.map((day) => {
+                  const filled = entryDates.has(day.iso);
+                  return (
+                    <div
+                      key={day.iso}
+                      className="flex flex-col items-center gap-1.5"
+                    >
+                      <span className="text-[9.5px] font-bold text-otto-text-faint">
+                        {day.letter}
+                      </span>
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full ${
+                          filled
+                            ? "bg-otto-green"
+                            : day.isToday
+                              ? "border-2 border-otto-green bg-transparent"
+                              : "bg-otto-divider"
+                        }`}
+                      />
+                    </div>
+                  );
+                })}
               </div>
-              <h2 className="mt-1 text-[15px] font-extrabold leading-snug">{title}</h2>
-              {rest && (
-                <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
-                  {rest}
+              <div className="min-w-0 text-[11.5px] leading-snug text-otto-text-dim">
+                {wroteThisWeek ? (
+                  <>
+                    <strong className="font-semibold text-otto-text">
+                      {streak}-day streak.
+                    </strong>{" "}
+                    Keep it going.
+                  </>
+                ) : (
+                  <>
+                    Nothing yet this week.{" "}
+                    <button
+                      type="button"
+                      onClick={() => onStartNew()}
+                      className="font-bold text-otto-text underline-offset-2 hover:underline"
+                    >
+                      Write today
+                    </button>{" "}
+                    to start a streak.
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between px-1 desk:hidden">
+              {weekDays.map((day) => {
+                const filled = entryDates.has(day.iso);
+                return (
+                  <div
+                    key={day.iso}
+                    className="flex flex-col items-center gap-1.5"
+                  >
+                    <span className="text-[10.5px] font-semibold text-otto-text-faint">
+                      {day.letter}
+                    </span>
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${
+                        filled
+                          ? "bg-otto-green"
+                          : day.isToday
+                            ? "border-2 border-otto-green bg-transparent"
+                            : "bg-otto-divider"
+                      }`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {/* Entries grouped by MONTH YEAR */}
+        {loading && entries.length === 0 ? (
+          <p className="mt-5 rounded-2xl bg-otto-surface px-4 py-5 text-[13px] text-otto-text-dim">
+            Loading entries…
+          </p>
+        ) : monthGroups.length === 0 ? (
+          <p className="mt-5 rounded-2xl bg-otto-surface px-4 py-5 text-[13px] text-otto-text-dim">
+            {query || activeTag !== "all"
+              ? "No entries match your filter."
+              : "Nothing written yet. Tap New to write your first entry."}
+          </p>
+        ) : (
+          <div className="mt-5 space-y-5">
+            {monthGroups.map((group) => (
+              <div key={group.monthKey}>
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.09em] text-otto-text-faint">
+                  {group.label}
+                </p>
+                <div className="space-y-2">
+                  {group.entries.map((entry) => {
+                    const { title, rest } = noteTitle(entry.body);
+                    const isSelected = selectedEntry?.id === entry.id;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectId(entry.id);
+                          if (
+                            typeof window !== "undefined" &&
+                            window.innerWidth < 1024
+                          ) {
+                            onOpenMobile(entry);
+                          }
+                        }}
+                        className={`flex w-full items-start gap-3.5 rounded-2xl px-3.5 py-3 text-left transition-colors ${
+                          isSelected
+                            ? "bg-otto-surface desk:border desk:border-otto-divider desk:bg-otto-bg desk:shadow-sm"
+                            : "bg-otto-surface hover:bg-otto-surface-raise/70 desk:bg-transparent desk:hover:bg-otto-surface/60"
+                        }`}
+                      >
+                        <span className="w-7 shrink-0 pt-0.5 text-center text-[18px] font-extrabold leading-none text-otto-text">
+                          {dayOfMonth(entry.entryDate)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <h2 className="truncate text-[14.5px] font-bold leading-snug text-otto-text">
+                            {title}
+                          </h2>
+                          {rest && (
+                            <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-[12.5px] leading-relaxed text-otto-text-dim">
+                              {rest}
+                            </p>
+                          )}
+                          {entry.tags.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {entry.tags.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="inline-flex items-center gap-1 rounded-full border border-otto-divider bg-otto-bg px-2 py-0.5 text-[10px] font-semibold text-otto-text-dim"
+                                >
+                                  {entry.sourceType === "book" && (
+                                    <BookOpen size={9} />
+                                  )}
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Right Column: Desktop Detail Pane */}
+      <div className="hidden min-w-0 flex-col justify-between pl-8 pt-1 desk:flex desk:min-h-[640px]">
+        {selectedEntry && selectedParts ? (
+          <>
+            <div>
+              {/* Top metadata & action pills */}
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
+                  {formatFullEntryDate(selectedEntry.entryDate)}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => setAddingTag((v) => !v)}
+                    className="rounded-full border border-otto-divider bg-otto-bg px-3 py-1 text-[11.5px] font-semibold text-otto-text-dim hover:text-otto-text disabled:opacity-40"
+                  >
+                    + Tag
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onTogglePin(selectedEntry)}
+                    className={`rounded-full border px-3 py-1 text-[11.5px] font-semibold disabled:opacity-40 ${
+                      selectedEntry.pinned
+                        ? "border-otto-green bg-otto-green-soft text-otto-green"
+                        : "border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text"
+                    }`}
+                  >
+                    {selectedEntry.pinned ? "Pinned" : "Pin"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onEdit(selectedEntry)}
+                    className="rounded-full border border-otto-divider bg-otto-bg px-3 py-1 text-[11.5px] font-semibold text-otto-text-dim hover:text-otto-text disabled:opacity-40"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onDelete(selectedEntry)}
+                    className="rounded-full border border-otto-divider bg-otto-bg px-3 py-1 text-[11.5px] font-semibold text-otto-text-dim hover:text-otto-red disabled:opacity-40"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              {/* Title */}
+              <h2 className="mt-4 text-[28px] font-extrabold leading-tight tracking-[-0.4px] text-otto-text">
+                {selectedParts.title}
+              </h2>
+
+              {/* Tags + inline add tag */}
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {selectedEntry.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded-full border border-otto-divider bg-otto-surface px-2.5 py-0.5 text-[11px] font-semibold text-otto-text-dim"
+                  >
+                    {selectedEntry.sourceType === "book" && <BookOpen size={10} />}
+                    {tag}
+                  </span>
+                ))}
+                {addingTag && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (tagDraft.trim()) {
+                        onAddTag(selectedEntry, tagDraft);
+                        setTagDraft("");
+                        setAddingTag(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={tagDraft}
+                      onChange={(e) => setTagDraft(e.target.value.slice(0, 24))}
+                      placeholder="Tag name"
+                      className="w-28 rounded-full border border-otto-divider bg-otto-bg px-2.5 py-0.5 text-[11px]"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-full bg-otto-text px-2.5 py-0.5 text-[11px] font-semibold text-otto-bg"
+                    >
+                      Add
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              {/* Body */}
+              {selectedParts.rest && (
+                <p className="mt-6 whitespace-pre-wrap text-[15.5px] leading-[1.7] text-otto-text">
+                  {selectedParts.rest}
                 </p>
               )}
-              {entry.tags.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {entry.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center gap-1 rounded-full bg-otto-bg px-2 py-0.5 text-[10px] font-semibold text-otto-text-dim"
+            </div>
+
+            {/* Bottom quick-capture / prompt box */}
+            <div className="mt-10 rounded-2xl border border-otto-divider bg-otto-bg p-4 shadow-sm">
+              <textarea
+                rows={2}
+                value={quickText}
+                disabled={readonly || quickBusy}
+                onChange={(e) => setQuickText(e.target.value)}
+                placeholder="Add to this entry, or start something new..."
+                className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-otto-text placeholder:text-otto-text-faint focus:outline-none"
+              />
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_STARTERS.map((starter) => (
+                    <button
+                      key={starter.label}
+                      type="button"
+                      disabled={readonly}
+                      onClick={() =>
+                        onStartNew({ body: starter.prefix, tag: starter.tag })
+                      }
+                      className="rounded-full border border-otto-divider bg-otto-surface/60 px-3 py-1 text-[11px] font-medium text-otto-text-dim hover:text-otto-text"
                     >
-                      {entry.sourceType === "book" && <BookOpen size={10} />}
-                      {tag}
-                    </span>
+                      {starter.label}
+                    </button>
                   ))}
                 </div>
-              )}
+                {quickText.trim() && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={quickBusy}
+                      onClick={() => void submitQuick("append")}
+                      className="rounded-full border border-otto-divider bg-otto-surface px-3 py-1 text-[11.5px] font-semibold text-otto-text"
+                    >
+                      Append
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quickBusy}
+                      onClick={() => void submitQuick("new")}
+                      className="rounded-full bg-otto-green px-3 py-1 text-[11.5px] font-semibold text-white"
+                    >
+                      New entry
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center text-center">
+            <p className="text-[15px] font-semibold text-otto-text">
+              Start your journal
+            </p>
+            <p className="mt-1 max-w-xs text-[13px] text-otto-text-dim">
+              Select an entry on the left or write a new one to capture today.
+            </p>
+            <button
+              type="button"
+              disabled={readonly}
+              onClick={() => onStartNew()}
+              className="mt-4 rounded-full bg-otto-green px-5 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
+            >
+              + New entry
             </button>
-          );
-        })}
+          </div>
+        )}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -358,22 +975,29 @@ function NotesScreen({
         {notes.map((note) => {
           const { title, rest } = noteTitle(note.body);
           return (
-          <button key={note.id} type="button" onClick={() => onOpen(note)} className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left">
-            <h2 className="text-[15px] font-extrabold leading-snug">{title}</h2>
-            {rest && (
-              <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
-                {rest}
-              </p>
-            )}
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="text-[10px] text-otto-text-faint">{fmtDate(note.entryDate)}</span>
-              {note.tags[0] && (
-                <span className="rounded-full bg-otto-bg px-2 py-0.5 text-[10px] font-semibold text-otto-text-dim">
-                  {note.tags[0]}
-                </span>
+            <button
+              key={note.id}
+              type="button"
+              onClick={() => onOpen(note)}
+              className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left"
+            >
+              <h2 className="text-[15px] font-extrabold leading-snug">{title}</h2>
+              {rest && (
+                <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
+                  {rest}
+                </p>
               )}
-            </div>
-          </button>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-otto-text-faint">
+                  {fmtDate(note.entryDate)}
+                </span>
+                {note.tags[0] && (
+                  <span className="rounded-full bg-otto-bg px-2 py-0.5 text-[10px] font-semibold text-otto-text-dim">
+                    {note.tags[0]}
+                  </span>
+                )}
+              </div>
+            </button>
           );
         })}
       </div>
@@ -386,6 +1010,7 @@ function Composer({
   showPrompt,
   readonly,
   initial,
+  seed,
   onCancel,
   onSave,
 }: {
@@ -393,15 +1018,22 @@ function Composer({
   showPrompt: boolean;
   readonly: boolean;
   initial?: JournalEntry;
+  seed?: { body?: string; tag?: string };
   onCancel?: () => void;
-  onSave: (input: { kind: JournalKind; body: string; entryDate: string; prompt: string; tags: string[] }) => Promise<void>;
+  onSave: (input: {
+    kind: JournalKind;
+    body: string;
+    entryDate: string;
+    prompt: string;
+    tags: string[];
+  }) => Promise<void>;
 }) {
   const today = todayISO();
   const [kind, setKind] = useState<JournalKind>(initial?.kind ?? "entry");
   const [entryDate, setEntryDate] = useState(initial?.entryDate ?? today);
   const prompt = promptForDay(entryDate);
-  const [body, setBody] = useState(initial?.body ?? "");
-  const [tag, setTag] = useState(initial?.tags[0] ?? "");
+  const [body, setBody] = useState(initial?.body ?? seed?.body ?? "");
+  const [tag, setTag] = useState(initial?.tags[0] ?? seed?.tag ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -436,7 +1068,11 @@ function Composer({
         <h1 className="text-[22px] font-extrabold">{initial ? "Edit" : "New"}</h1>
         <div className="flex items-center gap-3">
           {initial && (
-            <button type="button" onClick={onCancel} className="text-[13px] font-semibold text-otto-text-dim">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="text-[13px] font-semibold text-otto-text-dim"
+            >
               Cancel
             </button>
           )}
@@ -451,20 +1087,20 @@ function Composer({
         </div>
       </div>
       {!initial && (
-      <div className="grid grid-cols-2 gap-2 rounded-2xl bg-otto-surface p-1.5">
-        {(["entry", "note"] as const).map((item) => (
-          <button
-            key={item}
-            type="button"
-            onClick={() => setKind(item)}
-            className={`rounded-xl py-2.5 text-[13px] font-bold ${
-              kind === item ? "bg-otto-text text-otto-bg" : "text-otto-text-dim"
-            }`}
-          >
-            {item === "entry" ? "Journal entry" : "Quick note"}
-          </button>
-        ))}
-      </div>
+        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-otto-surface p-1.5">
+          {(["entry", "note"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => setKind(item)}
+              className={`rounded-xl py-2.5 text-[13px] font-bold ${
+                kind === item ? "bg-otto-text text-otto-bg" : "text-otto-text-dim"
+              }`}
+            >
+              {item === "entry" ? "Journal entry" : "Quick note"}
+            </button>
+          ))}
+        </div>
       )}
       <label className="mt-3 block">
         <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-otto-text-faint">
@@ -514,7 +1150,7 @@ function Composer({
         type="button"
         onClick={() => void save()}
         disabled={saving || readonly}
-        className="mt-4 w-full rounded-full bg-otto-green py-3 text-[15px] font-bold text-black disabled:opacity-40"
+        className="mt-4 w-full rounded-full bg-otto-green py-3 text-[15px] font-bold text-white disabled:opacity-40"
       >
         {saving ? "Saving…" : "Save"}
       </button>
@@ -571,7 +1207,12 @@ function OnThisDay({
           {entries.map((entry) => {
             const { title, rest } = noteTitle(entry.body);
             return (
-              <button key={entry.id} type="button" onClick={() => onOpen(entry)} className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left">
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => onOpen(entry)}
+                className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left"
+              >
                 <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">
                   {entry.entryDate.slice(0, 4)}
                   {entry.kind === "note" ? " · Note" : ""}
@@ -647,10 +1288,4 @@ function JournalSettings({
       </SettingsGroup>
     </section>
   );
-}
-
-function offsetDay(iso: string, delta: number) {
-  const date = new Date(`${iso}T00:00:00`);
-  date.setDate(date.getDate() + delta);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }

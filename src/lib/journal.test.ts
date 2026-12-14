@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { finishedBookBody, journalSortOrder, journalStreak, noteTitle, onThisDay, orderedNotes } from "@/lib/journal";
+import {
+  dayOfMonth,
+  finishedBookBody,
+  formatFullEntryDate,
+  groupEntriesByMonth,
+  journalSortOrder,
+  journalStreak,
+  noteTitle,
+  onThisDay,
+  orderedNotes,
+  weekStripDays,
+} from "@/lib/journal";
 import type { JournalEntry } from "@/types/journal";
 
 function entry(patch: Partial<JournalEntry>): JournalEntry {
@@ -81,5 +92,23 @@ describe("journal", () => {
         notes: "The politics stayed with me.",
       })
     ).toContain("The politics stayed with me.");
+  });
+
+  it("groups entries by month newest first and builds the Mon-Sun week strip", () => {
+    const groups = groupEntriesByMonth([
+      entry({ id: "sep", kind: "entry", entryDate: "2026-09-29" }),
+      entry({ id: "oct1", kind: "entry", entryDate: "2026-10-11" }),
+      entry({ id: "oct2", kind: "entry", entryDate: "2026-10-14" }),
+    ]);
+    expect(groups.map((g) => g.label)).toEqual(["OCTOBER 2026", "SEPTEMBER 2026"]);
+    expect(groups[0].entries.map((e) => e.id)).toEqual(["oct2", "oct1"]);
+
+    const strip = weekStripDays("2026-12-13");
+    expect(strip).toHaveLength(7);
+    expect(strip.map((d) => d.letter)).toEqual(["M", "T", "W", "T", "F", "S", "S"]);
+    expect(strip[6]).toEqual({ iso: "2026-12-13", letter: "S", isToday: true });
+
+    expect(dayOfMonth("2026-10-14")).toBe("14");
+    expect(formatFullEntryDate("2026-10-14")).toBe("WEDNESDAY, OCT 14");
   });
 });

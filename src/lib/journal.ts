@@ -109,3 +109,61 @@ export function finishedBookBody(book: {
   lines.push(review || "Add a few words about it?");
   return lines.join("\n");
 }
+
+const WEEKDAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"] as const;
+
+export function weekStripDays(today: string): {
+  iso: string;
+  letter: string;
+  isToday: boolean;
+}[] {
+  const start = mondayOf(today);
+  const base = new Date(`${start}T00:00:00`);
+  return WEEKDAY_LETTERS.map((letter, idx) => {
+    const d = new Date(base);
+    d.setDate(base.getDate() + idx);
+    const iso = formatIso(d);
+    return { iso, letter, isToday: iso === today };
+  });
+}
+
+export function groupEntriesByMonth(entries: JournalEntry[]): {
+  monthKey: string;
+  label: string;
+  entries: JournalEntry[];
+}[] {
+  const sorted = [...entries].sort((a, b) =>
+    b.entryDate.localeCompare(a.entryDate) || b.updatedAt.localeCompare(a.updatedAt)
+  );
+  const groups = new Map<string, { monthKey: string; label: string; entries: JournalEntry[] }>();
+  for (const entry of sorted) {
+    const monthKey = entry.entryDate.slice(0, 7);
+    let group = groups.get(monthKey);
+    if (!group) {
+      const date = new Date(`${monthKey}-01T00:00:00`);
+      const label = Number.isNaN(date.getTime())
+        ? monthKey
+        : date
+            .toLocaleDateString("en-US", { month: "long", year: "numeric" })
+            .toUpperCase();
+      group = { monthKey, label, entries: [] };
+      groups.set(monthKey, group);
+    }
+    group.entries.push(entry);
+  }
+  return Array.from(groups.values());
+}
+
+export function formatFullEntryDate(iso: string): string {
+  const date = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date
+    .toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })
+    .toUpperCase();
+}
+
+export function dayOfMonth(iso: string): string {
+  const parts = iso.split("-");
+  const day = Number(parts[2]);
+  return Number.isFinite(day) && day > 0 ? String(day) : iso;
+}

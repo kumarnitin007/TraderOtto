@@ -22,12 +22,14 @@ export function ModuleNav<T extends string>({
   items,
   active,
   onSelect,
+  centerActionId,
 }: {
   workspace: AppWorkspace;
   label: string;
   items: ModuleNavItem<T>[];
   active: T | null;
   onSelect: (id: T) => void;
+  centerActionId?: T;
 }) {
   const [current] = useScreenOption("appWorkspace");
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -45,6 +47,22 @@ export function ModuleNav<T extends string>({
         <div className="mx-auto flex max-w-[720px]">
           {items.map(({ id, label: itemLabel, icon: Icon, badge }) => {
             const selected = active === id;
+            const isCenterAction = centerActionId === id;
+            if (isCenterAction) {
+              return (
+                <div key={id} className="flex flex-1 items-center justify-center">
+                  <button
+                    type="button"
+                    aria-label={itemLabel}
+                    aria-current={selected ? "page" : undefined}
+                    onClick={() => onSelect(id)}
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-otto-green text-white shadow-sm transition-transform active:scale-95"
+                  >
+                    <Icon size={22} strokeWidth={2.5} />
+                  </button>
+                </div>
+              );
+            }
             return (
               <button
                 key={id}
