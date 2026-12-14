@@ -22,7 +22,7 @@ export function TickerResearch({
   return (
     <>
       <TickerPriceChart chart={details.chart} levels={levels} />
-      <StockBehaviorLauncher symbol={details.symbol} spotPrice={details.price} />
+      <StockBehaviorLauncher symbol={details.symbol} spotPrice={details.price} details={details} />
       {details.company && (
         <section className="mt-6">
           <Title>Company</Title>

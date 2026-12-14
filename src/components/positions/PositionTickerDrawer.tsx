@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { LoaderCircle, X } from "lucide-react";
+import { LoaderCircle, Maximize2, X } from "lucide-react";
 import type { OptionMark } from "@/hooks/useOptionMarks";
+import { StockBehaviorModal } from "@/components/ticker/StockBehaviorModal";
 import { TickerResearch } from "@/components/ticker/TickerResearch";
 import { fmtDate, fmtMoney, markPnl, tradePnl } from "@/lib/pnl";
 import type { TickerDetails } from "@/types/tickerDetails";
@@ -19,6 +20,7 @@ export function PositionTickerDrawer({
 }) {
   const [details, setDetails] = useState<TickerDetails | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fullScreen, setFullScreen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,15 +61,34 @@ export function PositionTickerDrawer({
             <h2 className="mt-0.5 text-2xl font-extrabold">{trade.ticker}</h2>
             <div className="mt-0.5 text-xs text-otto-text-dim">{trade.strategy}</div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface text-otto-text-dim"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFullScreen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-otto-text px-3 py-1.5 text-[11.5px] font-bold text-otto-bg"
+              aria-label={`Open ${trade.ticker} full screen`}
+            >
+              <Maximize2 size={12} />
+              Full screen
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface text-otto-text-dim"
+              aria-label="Close"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
+        {fullScreen && (
+          <StockBehaviorModal
+            symbol={trade.ticker}
+            spotPrice={details?.price ?? null}
+            initialDetails={details}
+            onClose={() => setFullScreen(false)}
+          />
+        )}
 
         <section className="mt-2 rounded-2xl bg-otto-surface p-4">
           <div className="flex items-end justify-between gap-3">

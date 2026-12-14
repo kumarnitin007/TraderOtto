@@ -35,6 +35,7 @@ import { toggleHoldingStars } from "@/lib/brokerStars";
 import { JournalGaps } from "@/components/brokers/JournalGaps";
 import { BrokerSidebar } from "@/components/brokers/BrokerSidebar";
 import { PortfolioCorrelationButton } from "@/components/brokers/PortfolioCorrelationModal";
+import { StockBehaviorModal } from "@/components/ticker/StockBehaviorModal";
 import { AttentionBar, FiltersSheet, SortSheet } from "@/components/brokers/BrokerSheets";
 import {
   AccountRow,
@@ -224,6 +225,7 @@ export function BrokerScreen({
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [openStructure, setOpenStructure] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"sort" | "filters" | null>(null);
+  const [chartTicker, setChartTicker] = useState<string | null>(null);
   const [filterPrefs] = useScreenOption("positionFilters");
   const [focus, setFocus] = useState<PositionFocusFilter>("all");
   const [listId, setListId] = useState<string | null>(null);
@@ -732,6 +734,15 @@ export function BrokerScreen({
                   Sort: {sortLabel}
                 </button>
                 <PortfolioCorrelationButton exposures={exposures} />
+                {exposures[0] && (
+                  <button
+                    type="button"
+                    onClick={() => setChartTicker(exposures[0].ticker)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-otto-surface px-3 py-1.5 text-[12px] font-bold text-otto-text-dim transition-colors hover:bg-otto-surface-raise hover:text-otto-text"
+                  >
+                    <span>Pro chart</span>
+                  </button>
+                )}
               </div>
               <div className="inline-flex shrink-0 rounded-full border border-otto-divider p-0.5">
                 {VALUE_MODES.map((mode) => (
@@ -871,6 +882,13 @@ export function BrokerScreen({
           />
         )}
       </div>
+        {chartTicker && (
+          <StockBehaviorModal
+            symbol={chartTicker}
+            spotPrice={null}
+            onClose={() => setChartTicker(null)}
+          />
+        )}
       </BrokerJournalContext.Provider>
     </OptionMarksAsOf.Provider>
   );

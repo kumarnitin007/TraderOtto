@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronRight, LoaderCircle, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, LoaderCircle, Maximize2, X } from "lucide-react";
 import { useTickerQuotes } from "@/hooks/useLiveQuotes";
 import { useTrades } from "@/hooks/useTrades";
 import { useWatchGroups } from "@/hooks/useWatchGroups";
+import { StockBehaviorModal } from "@/components/ticker/StockBehaviorModal";
 import { TickerResearch } from "@/components/ticker/TickerResearch";
 import { WatchGroupSummary } from "@/components/groups/WatchGroupSummary";
 import { WatchlistScannerButton } from "@/components/groups/WatchlistScannerModal";
@@ -162,6 +163,7 @@ function TickerDrawer({
   const { trades } = useTrades();
   const [details, setDetails] = useState<TickerDetails | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fullScreen, setFullScreen] = useState(false);
   const [lower, setLower] = useState(tracker.lowerTrigger?.toString() ?? "");
   const [upper, setUpper] = useState(tracker.upperTrigger?.toString() ?? "");
   const [notes, setNotes] = useState(tracker.notes);
@@ -243,15 +245,34 @@ function TickerDrawer({
             <div className="text-xs font-semibold text-otto-text-faint">{group.name}</div>
             <h2 className="mt-1 text-2xl font-extrabold">{tracker.ticker}</h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface text-otto-text-dim"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFullScreen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-otto-text px-3 py-1.5 text-[11.5px] font-bold text-otto-bg"
+              aria-label={`Open ${tracker.ticker} full screen`}
+            >
+              <Maximize2 size={12} />
+              Full screen
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface text-otto-text-dim"
+              aria-label="Close"
+            >
+              <X size={18} />
+            </button>
+          </div>
         </div>
+        {fullScreen && (
+          <StockBehaviorModal
+            symbol={tracker.ticker}
+            spotPrice={price ?? null}
+            initialDetails={details}
+            onClose={() => setFullScreen(false)}
+          />
+        )}
 
         <div className="mt-2 rounded-2xl bg-otto-surface p-4">
           <div className="text-[32px] font-extrabold">

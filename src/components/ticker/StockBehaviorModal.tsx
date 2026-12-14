@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Maximize2, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Activity, ExternalLink, Maximize2, Search, X } from "lucide-react";
 import { TradingViewChart } from "@/components/ticker/TradingViewChart";
 import { useTrades } from "@/hooks/useTrades";
-import { fmtMoney, tradePnl } from "@/lib/pnl";
+import { apiUrl } from "@/lib/apiUrl";
+import { fmtDate, fmtMoney, tradePnl } from "@/lib/pnl";
+import type { TickerDetails } from "@/types/tickerDetails";
 import {
   buildBenchmarkComparison,
   buildDrawdownRhythm,
@@ -22,13 +25,14 @@ import {
   type BehaviorPayload,
 } from "@/lib/stockBehaviorClient";
 
-type StudioTab = "chart" | "earnings" | "risk" | "seasonality";
+type StudioTab = "chart" | "earnings" | "risk" | "seasonality" | "overview";
 
 const TABS: { id: StudioTab; label: string }[] = [
   { id: "chart", label: "Chart (TradingView)" },
   { id: "earnings", label: "Earnings Cycles" },
   { id: "risk", label: "DTE, Drawdowns & SPY" },
   { id: "seasonality", label: "Seasonality & Gaps" },
+  { id: "overview", label: "Overview & News" },
 ];
 
 const CYCLE_PALETTE = [
@@ -55,9 +59,11 @@ function fmtPrice(v: number | null): string {
 export function StockBehaviorLauncher({
   symbol,
   spotPrice,
+  details,
 }: {
   symbol: string;
   spotPrice: number | null;
+  details?: TickerDetails | null;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -93,6 +99,7 @@ export function StockBehaviorLauncher({
         <StockBehaviorModal
           symbol={symbol}
           spotPrice={spotPrice}
+          initialDetails={details}
           onClose={() => setOpen(false)}
         />
       )}
@@ -104,22 +111,52 @@ export function StockBehaviorModal({
   symbol,
   spotPrice,
   initialTab = "chart",
+  initialDetails = null,
   onClose,
 }: {
   symbol: string;
   spotPrice: number | null;
   initialTab?: StudioTab;
+  initialDetails?: TickerDetails | null;
   onClose: () => void;
 }) {
-  const upper = symbol.toUpperCase();
+  const [activeSymbol, setActiveSymbol] = useState(() => symbol.toUpperCase());
+  const [symbolInput, setSymbolInput] = useState(() => symbol.toUpperCase());
+  const upper = activeSymbol;
   const { trades } = useTrades();
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [data, setData] = useState<BehaviorPayload | null>(() => peekStockBehavior(upper));
   const [spyData, setSpyData] = useState<BehaviorPayload | null>(() => peekStockBehavior("SPY"));
+  const [details, setDetails] = useState<TickerDetails | null>(
+    initialDetails && initialDetails.symbol.toUpperCase() === upper ? initialDetails : null
+  );
   const [loading, setLoading] = useState(!peekStockBehavior(upper));
   const [error, setError] = useState("");
   const [hiddenCycles, setHiddenCycles] = useState<Set<string>>(() => new Set());
   const [hoveredCycle, setHoveredCycle] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (initialDetails && initialDetails.symbol.toUpperCase() === upper) {
+      setDetails(initialDetails);
+      return;
+    }
+    let cancelled = false;
+    setDetails(null);
+    fetch(apiUrl(`/api/ticker/${encodeURIComponent(upper)}`), { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!cancelled && payload) setDetails(payload as TickerDetails);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [upper, initialDetails]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -203,7 +240,15 @@ export function StockBehaviorModal({
     });
   }
 
-  return (
+  function switchSymbol(raw: string) {
+    const clean = raw.trim().toUpperCase().replace(/[^A-Z.-]/g, "");
+    if (!clean || clean === upper) return;
+    setActiveSymbol(clean);
+    setSymbolInput(clean);
+    setHiddenCycles(new Set());
+  }
+
+  const content = (
     <div
       className="fixed inset-0 z-50 overflow-y-auto bg-otto-bg text-otto-text"
       role="dialog"
@@ -213,12 +258,38 @@ export function StockBehaviorModal({
       {/* Sticky Top Header + Studio Tabs */}
       <div className="sticky top-0 z-20 border-b border-otto-divider bg-otto-bg/95 backdrop-blur">
         <div className="mx-auto max-w-[1280px] px-4 pt-3 desk:px-8">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              <h1 className="text-[22px] font-extrabold tracking-[-0.4px]">{upper}</h1>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  switchSymbol(symbolInput);
+                }}
+                className="flex items-center gap-1.5 rounded-full border border-otto-divider bg-otto-surface px-3 py-1"
+              >
+                <Search size={13} className="shrink-0 text-otto-text-faint" />
+                <input
+                  value={symbolInput}
+                  onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
+                  aria-label="Switch ticker symbol"
+                  placeholder="Ticker"
+                  className="w-[74px] border-0 bg-transparent p-0 text-[15px] font-extrabold tracking-[-0.2px] uppercase focus:border-0"
+                />
+              </form>
               {latestClose != null && (
-                <span className="text-[16px] font-bold text-otto-text-dim">
+                <span className="text-[18px] font-extrabold text-otto-text">
                   {fmtPrice(latestClose)}
+                </span>
+              )}
+              {details?.change != null && details.changePct != null && (
+                <span
+                  className={`text-[13px] font-bold ${
+                    details.change >= 0 ? "text-otto-green" : "text-otto-red"
+                  }`}
+                >
+                  {details.change >= 0 ? "+" : ""}
+                  {details.change.toFixed(2)} ({details.changePct >= 0 ? "+" : ""}
+                  {details.changePct.toFixed(2)}%)
                 </span>
               )}
               {vol && vol.regime !== "Unavailable" && (
@@ -718,6 +789,143 @@ export function StockBehaviorModal({
               </section>
             )}
           </div>
+          /* Seasonality & Overnight vs Intraday OR Overview & News */
+        ) : tab === "overview" ? (
+          <div className="grid gap-5 desk:grid-cols-[1.2fr_1fr] desk:items-start">
+            <div className="space-y-5">
+              {details?.company && (
+                <section className="flex items-center gap-3.5 rounded-2xl bg-otto-surface p-4">
+                  {details.company.logo && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={details.company.logo}
+                      alt=""
+                      className="h-12 w-12 rounded-xl bg-white object-contain p-1.5"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-[17px] font-extrabold">{details.company.name}</h2>
+                    <p className="text-[12.5px] text-otto-text-dim">
+                      {[details.company.industry, details.company.exchange].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  {details.company.website && (
+                    <a
+                      href={details.company.website}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-otto-bg text-otto-text-dim hover:text-otto-text"
+                    >
+                      <ExternalLink size={15} />
+                    </a>
+                  )}
+                </section>
+              )}
+
+              {details?.fundamentals && (
+                <section className="rounded-2xl bg-otto-surface p-4 desk:p-5">
+                  <h2 className="mb-3 text-[15px] font-extrabold">Fundamentals</h2>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <KpiCard
+                      label="Market cap"
+                      value={
+                        details.fundamentals.marketCap != null
+                          ? `$${(details.fundamentals.marketCap / 1e3).toFixed(1)}B`
+                          : "—"
+                      }
+                      hint="Valuation"
+                    />
+                    <KpiCard
+                      label="P/E"
+                      value={details.fundamentals.pe != null ? details.fundamentals.pe.toFixed(1) : "—"}
+                      hint="Trailing"
+                    />
+                    <KpiCard
+                      label="52w high"
+                      value={fmtPrice(details.fundamentals.high52)}
+                      hint="Year peak"
+                    />
+                    <KpiCard
+                      label="52w low"
+                      value={fmtPrice(details.fundamentals.low52)}
+                      hint="Year trough"
+                    />
+                  </div>
+                </section>
+              )}
+
+              {details?.earnings && (
+                <section className="rounded-2xl bg-otto-surface p-4 desk:p-5">
+                  <h2 className="mb-2 text-[15px] font-extrabold">Next earnings</h2>
+                  <p className="text-[14px] font-bold">
+                    {fmtDate(details.earnings.date)} · {details.earnings.timing}
+                  </p>
+                  {details.earnings.fiscalQuarter && (
+                    <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
+                      {details.earnings.fiscalQuarter}
+                      {details.earnings.epsForecast != null
+                        ? ` · EPS est ${details.earnings.epsForecast}`
+                        : ""}
+                    </p>
+                  )}
+                </section>
+              )}
+            </div>
+
+            <div className="space-y-5">
+              {details?.analyst && (
+                <section className="rounded-2xl bg-otto-surface p-4 desk:p-5">
+                  <h2 className="mb-3 text-[15px] font-extrabold">Analyst ratings</h2>
+                  <div className="grid grid-cols-5 gap-2 text-center">
+                    {[
+                      ["Strong buy", details.analyst.strongBuy, "text-otto-green"],
+                      ["Buy", details.analyst.buy, "text-otto-green"],
+                      ["Hold", details.analyst.hold, "text-otto-text"],
+                      ["Sell", details.analyst.sell, "text-otto-red"],
+                      ["Strong sell", details.analyst.strongSell, "text-otto-red"],
+                    ].map(([label, val, tone]) => (
+                      <div key={String(label)} className="rounded-xl bg-otto-bg p-2.5">
+                        <div className={`text-[18px] font-extrabold ${tone}`}>{val}</div>
+                        <div className="mt-0.5 text-[10px] font-semibold text-otto-text-faint">
+                          {label}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {details.analyst.targetMean != null && (
+                    <p className="mt-3 text-[12.5px] text-otto-text-dim">
+                      Mean target <strong className="text-otto-text">{fmtPrice(details.analyst.targetMean)}</strong>
+                    </p>
+                  )}
+                </section>
+              )}
+
+              <section className="rounded-2xl bg-otto-surface p-4 desk:p-5">
+                <h2 className="mb-3 text-[15px] font-extrabold">Latest news</h2>
+                {details?.news?.length ? (
+                  <div className="space-y-3">
+                    {details.news.slice(0, 6).map((article) => (
+                      <a
+                        key={article.id}
+                        href={article.url ?? "#"}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block border-b border-otto-divider pb-3 last:border-b-0 last:pb-0 hover:opacity-80"
+                      >
+                        <div className="text-[13.5px] font-bold leading-snug">{article.headline}</div>
+                        <div className="mt-1 text-[11px] text-otto-text-faint">
+                          {article.source}
+                          {article.createdAt ? ` · ${article.createdAt.slice(0, 10)}` : ""}
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-otto-text-dim">No recent news loaded for {upper}.</p>
+                )}
+              </section>
+            </div>
+          </div>
         ) : (
           /* Seasonality & Overnight vs Intraday */
           <div className="space-y-5">
@@ -816,6 +1024,9 @@ export function StockBehaviorModal({
       </div>
     </div>
   );
+
+  if (!mounted) return null;
+  return createPortal(content, document.body);
 }
 
 function SpyComparisonChart({
