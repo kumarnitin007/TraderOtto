@@ -312,7 +312,13 @@ export function stockLines(account: BrokerAccount): BrokerPosition[] {
     .sort((a, b) => (b.marketValue ?? 0) - (a.marketValue ?? 0));
 }
 
-/** The open journal trade that already records this structure, if any. */
+/**
+ * The open journal trade that already records this structure, if any.
+ *
+ * Usually one trade records the whole structure. When it was entered as split fills (say 1 + 1 contracts
+ * for a 2-contract position), the fills together count as the match, as long as they add up to the
+ * broker's contract count. The earliest fill is returned as the representative trade.
+ */
 export function journalMatch(structure: BrokerStructure, trades: Trade[]): Trade | null {
   if (!structure.strategy) return null;
   const candidate = {
@@ -325,7 +331,16 @@ export function journalMatch(structure: BrokerStructure, trades: Trade[]): Trade
     callShortStrike: structure.callShortStrike,
     callLongStrike: structure.callLongStrike,
   };
-  return trades.find((trade) => trade.status === "open" && sameTradeStructure(trade, candidate)) ?? null;
+  const open = trades.filter((trade) => trade.status === "open");
+  const exact = open.find((trade) => sameTradeStructure(trade, candidate));
+  if (exact) return exact;
+
+  // Same structure at any size: split fills that add up to the broker's contracts.
+  const fills = open
+    .filter((trade) => sameTradeStructure(trade, { ...candidate, contracts: trade.contracts }))
+    .sort((a, b) => a.openDate.localeCompare(b.openDate) || a.id.localeCompare(b.id));
+  const total = fills.reduce((sum, trade) => sum + trade.contracts, 0);
+  return fills.length > 1 && total === structure.contracts ? fills[0] : null;
 }
 
 const num = (n: number | null) => (n == null ? "" : String(n));

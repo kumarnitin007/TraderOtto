@@ -224,6 +224,20 @@ describe("journal integration", () => {
     expect(journalMatch(spread, [trade()])?.id).toBe("t1");
   });
 
+  it("matches split fills that add up to the broker's contracts", () => {
+    const fills = [
+      trade({ id: "f2", contracts: 1, openDate: "2026-11-25" }),
+      trade({ id: "f1", contracts: 1, openDate: "2026-11-20" }),
+    ];
+    const two = { ...spread, contracts: 2 };
+    expect(journalMatch(two, fills)?.id).toBe("f1");
+  });
+
+  it("does not match split fills that fall short of the broker's contracts", () => {
+    const fills = [trade({ id: "f1", contracts: 1 }), trade({ id: "f2", contracts: 1 })];
+    expect(journalMatch({ ...spread, contracts: 3 }, fills)).toBeNull();
+  });
+
   it("does not match closed trades or different strikes", () => {
     expect(journalMatch(spread, [trade({ status: "closed" })])).toBeNull();
     expect(journalMatch(spread, [trade({ longStrike: 455 })])).toBeNull();
