@@ -131,51 +131,82 @@ export function LifeTasksScreen({
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl bg-otto-surface desk:hidden">
-          {tasks.map((task) => {
-            const progress = taskProgress(task, checks);
-            const met = progress.count >= progress.target;
-            return (
-              <div key={task.id} className="flex items-center gap-3 border-b border-otto-divider px-3 py-3 last:border-b-0">
-                <button
-                  type="button"
-                  aria-label={progress.doneToday ? `Undo ${task.name}` : `Mark ${task.name} done today`}
-                  disabled={readonly}
-                  onClick={() => void onToggle(task.id)}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${
-                    progress.doneToday
-                      ? "border-otto-green bg-otto-green text-white"
-                      : "border-otto-divider text-transparent"
-                  }`}
-                >
-                  <Check size={16} />
-                </button>
-                <button type="button" onClick={() => setSelected(task)} className="min-w-0 flex-1 text-left">
-                  <span className={`block truncate text-[15px] font-bold ${met ? "text-otto-text-dim" : ""}`}>
-                    {task.name}
-                  </span>
-                  <span className="block truncate text-[12px] text-otto-text-dim">{progress.label}</span>
-                  {task.cadence === "daily" ? (
-                    <span className="mt-1 flex gap-1">
-                      {recentDayDots(task.id, checks).map((dot) => (
-                        <span
-                          key={dot.doneOn}
-                          className={`h-1.5 w-1.5 rounded-full ${dot.done ? "bg-otto-green" : "bg-otto-divider"}`}
-                        />
-                      ))}
-                    </span>
-                  ) : (
-                    <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-otto-divider">
+        <div className="desk:hidden">
+          <div className="mb-3 grid grid-cols-2 gap-2.5">
+            <LifeStatCard
+              label="Today"
+              value={`${doneToday} / ${tasks.length}`}
+              hint={openCount ? `${openCount} open` : "All done"}
+              progress={(doneToday / tasks.length) * 100}
+            />
+            <LifeStatCard
+              label="This week"
+              value={`${weekDone} / ${weekTarget}`}
+              hint="Weekly goals"
+              progress={weekTarget ? (weekDone / weekTarget) * 100 : 0}
+            />
+          </div>
+          <div className="overflow-hidden rounded-2xl bg-otto-surface">
+            {tasks.map((task) => {
+              const progress = taskProgress(task, checks, today);
+              const met = progress.count >= progress.target;
+              const weekCount = checks.filter(
+                (check) => check.taskId === task.id && check.doneOn >= weekStartIso && check.doneOn <= weekEndIso,
+              ).length;
+              const weekGoal = task.cadence === "daily" ? 7 : task.targetCount;
+              return (
+                <div key={task.id} className="flex items-center gap-3 border-b border-otto-divider px-3.5 py-3 last:border-b-0">
+                  <button
+                    type="button"
+                    aria-label={progress.doneToday ? `Undo ${task.name}` : `Mark ${task.name} done today`}
+                    disabled={readonly}
+                    onClick={() => void onToggle(task.id)}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${
+                      progress.doneToday
+                        ? "border-otto-green bg-otto-green text-white"
+                        : "border-otto-divider text-transparent"
+                    }`}
+                  >
+                    <Check size={16} />
+                  </button>
+                  <button type="button" onClick={() => setSelected(task)} className="min-w-0 flex-1 text-left">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className={`truncate text-[15px] font-bold ${met ? "text-otto-text-dim" : ""}`}>
+                        {task.name}
+                      </span>
                       <span
-                        className="block h-full bg-otto-green"
-                        style={{ width: `${Math.min(100, (progress.count / progress.target) * 100)}%` }}
-                      />
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                          weekCount >= weekGoal
+                            ? "bg-otto-green-soft text-otto-green"
+                            : "bg-otto-bg text-otto-text-dim"
+                        }`}
+                      >
+                        {weekCount}/{weekGoal}
+                      </span>
                     </span>
-                  )}
-                </button>
-              </div>
-            );
-          })}
+                    <span className="block truncate text-[12px] text-otto-text-dim">{progress.label}</span>
+                    {task.cadence === "daily" ? (
+                      <span className="mt-1.5 flex gap-1.5">
+                        {recentDayDots(task.id, checks, today).map((dot) => (
+                          <span
+                            key={dot.doneOn}
+                            className={`h-2 w-2 rounded-full ${dot.done ? "bg-otto-green" : "bg-otto-divider"}`}
+                          />
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-otto-divider">
+                        <span
+                          className="block h-full bg-otto-green"
+                          style={{ width: `${Math.min(100, (progress.count / progress.target) * 100)}%` }}
+                        />
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
       {!loading && tasks.length > 0 && (

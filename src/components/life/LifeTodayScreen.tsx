@@ -20,6 +20,8 @@ import {
 } from "@/lib/life";
 import { dueListItems } from "@/lib/lifeLists";
 import { isoDay, recentDayDots, taskProgress } from "@/lib/lifeTasks";
+import { daysBetween } from "@/lib/life";
+import { HOLIDAY_COUNTRY_STYLE, type PublicHoliday } from "@/lib/onThisDayFeeds";
 import { fmtMoney } from "@/lib/pnl";
 import type { Bill } from "@/types/bill";
 import type {
@@ -42,6 +44,7 @@ export function LifeTodayScreen({
   lists,
   listItems,
   bills = [],
+  holidays = [],
   loading,
   errors,
   readonly,
@@ -60,6 +63,7 @@ export function LifeTodayScreen({
   lists: LifeList[];
   listItems: LifeListItem[];
   bills?: Bill[];
+  holidays?: PublicHoliday[];
   loading: boolean;
   errors: string[];
   readonly: boolean;
@@ -116,6 +120,17 @@ export function LifeTodayScreen({
   );
   const lateBillsCount = pending.filter((row) => row.days < 0).length;
   const dueBillsTotal = useMemo(() => dueThisMonthTotal(bills, now), [bills, now]);
+  const upcomingHolidays = useMemo(
+    () =>
+      holidays
+        .map((h) => ({
+          holiday: h,
+          days: daysBetween(now, new Date(`${h.date}T00:00:00`)),
+        }))
+        .filter(({ days }) => days >= 0 && days <= 7)
+        .sort((a, b) => a.days - b.days || a.holiday.name.localeCompare(b.holiday.name)),
+    [holidays, now],
+  );
 
   const dateLabel = now.toLocaleDateString(undefined, {
     weekday: "long",
@@ -235,28 +250,76 @@ export function LifeTodayScreen({
         <p className="text-sm text-otto-text-dim">Loading today…</p>
       ) : (
         <>
-          {/* Mobile Daily progress bar */}
-          <section className="mb-4 rounded-2xl bg-otto-surface px-4 py-3 desk:hidden">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-otto-text-faint">
+          {/* Mobile Hero card: Progress ring + 3 tappable summary pills */}
+          <section className="mb-4 rounded-2xl bg-otto-surface p-3.5 desk:hidden">
+            <div className="flex items-center gap-3.5">
+              <ProgressRing percent={percent} />
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
                   Daily progress
                 </p>
-                <p className="mt-0.5 text-[15px] font-extrabold">
+                <p className="mt-0.5 text-[16px] font-extrabold tracking-[-0.2px]">
                   {totalActions
                     ? `${completedActions} of ${totalActions} checked`
                     : viewingToday
-                      ? "Nothing waiting today"
+                      ? "All clear today"
                       : "Nothing waiting"}
                 </p>
+                <p className="text-[12px] text-otto-text-dim">
+                  {totalActions === 0
+                    ? "No habits or due to-dos"
+                    : percent === 100
+                      ? "Everything checked off"
+                      : `${totalActions - completedActions} left to go`}
+                </p>
               </div>
-              <span className="text-xl font-extrabold text-otto-green">{percent}%</span>
             </div>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-otto-divider">
-              <span
-                className="block h-full rounded-full bg-otto-green transition-[width]"
-                style={{ width: `${percent}%` }}
-              />
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={onOpenTasks}
+                className="rounded-xl bg-otto-bg px-2.5 py-2 text-left"
+              >
+                <span className="block text-[10px] font-bold uppercase tracking-[0.06em] text-otto-text-faint">
+                  Habits
+                </span>
+                <span className="mt-0.5 block text-[14px] font-extrabold">
+                  {tasks.length ? `${doneToday}/${tasks.length}` : "0"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenLists}
+                className="rounded-xl bg-otto-bg px-2.5 py-2 text-left"
+              >
+                <span className="block text-[10px] font-bold uppercase tracking-[0.06em] text-otto-text-faint">
+                  To-dos
+                </span>
+                <span
+                  className={`mt-0.5 block text-[14px] font-extrabold ${
+                    overdueTodos ? "text-otto-red" : ""
+                  }`}
+                >
+                  {dueItems.length} due
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenBills}
+                disabled={!onOpenBills}
+                className="rounded-xl bg-otto-bg px-2.5 py-2 text-left disabled:opacity-60"
+              >
+                <span className="block text-[10px] font-bold uppercase tracking-[0.06em] text-otto-text-faint">
+                  Bills
+                </span>
+                <span
+                  className={`mt-0.5 block truncate text-[14px] font-extrabold ${
+                    lateBillsCount ? "text-otto-red" : ""
+                  }`}
+                >
+                  {lateBillsCount ? `${lateBillsCount} late` : pending.length ? `${pending.length} open` : "Paid"}
+                </span>
+              </button>
             </div>
           </section>
 
@@ -575,40 +638,74 @@ export function LifeTodayScreen({
                 </div>
               </section>
 
-              <TodaySection title="Dates" count={dateRows.length} onOpen={onOpenDates}>
-                {dateRows.length ? (
-                  dateRows.map(({ item, days }) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onDate(item)}
-                      className="flex w-full items-center gap-3 border-b border-otto-divider px-3.5 py-3 text-left last:border-b-0"
-                    >
-                      <span
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold text-white"
-                        style={{ background: LIFE_COLORS[item.category] }}
+              <TodaySection title="Dates & holidays" count={dateRows.length + upcomingHolidays.length} onOpen={onOpenDates}>
+                {dateRows.length || upcomingHolidays.length ? (
+                  <>
+                    {dateRows.map(({ item, days }) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onDate(item)}
+                        className="flex w-full items-center gap-3 border-b border-otto-divider px-3.5 py-3 text-left last:border-b-0"
                       >
-                        {initials(item.name)}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[15px] font-bold">{item.name}</span>
-                        <span className="block truncate text-[12px] text-otto-text-dim">
-                          {[lifeOccasionLabel(item, now), LIFE_CATEGORY_LABEL[item.category]]
-                            .filter(Boolean)
-                            .join(" · ")}
+                        <span
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold text-white"
+                          style={{ background: LIFE_COLORS[item.category] }}
+                        >
+                          {initials(item.name)}
                         </span>
-                      </span>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-extrabold ${
-                          days === 0 ? "bg-otto-green text-white" : "bg-otto-bg text-otto-text"
-                        }`}
-                      >
-                        {lifeCountdownLabel(days)}
-                      </span>
-                    </button>
-                  ))
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[15px] font-bold">{item.name}</span>
+                          <span className="block truncate text-[12px] text-otto-text-dim">
+                            {[lifeOccasionLabel(item, now), LIFE_CATEGORY_LABEL[item.category]]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-extrabold ${
+                            days === 0 ? "bg-otto-green text-white" : "bg-otto-bg text-otto-text"
+                          }`}
+                        >
+                          {lifeCountdownLabel(days)}
+                        </span>
+                      </button>
+                    ))}
+                    {upcomingHolidays.map(({ holiday, days }) => {
+                      const style = HOLIDAY_COUNTRY_STYLE[holiday.country];
+                      return (
+                        <div
+                          key={holiday.id}
+                          className="flex w-full items-center gap-3 border-b border-otto-divider px-3.5 py-3 last:border-b-0"
+                          style={{ borderLeft: `3.5px solid ${style.bg}` }}
+                        >
+                          <span
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold text-white"
+                            style={{ background: style.bg }}
+                          >
+                            {style.short}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[15px] font-bold">{holiday.name}</span>
+                            <span className="block truncate text-[12px] text-otto-text-dim">
+                              {style.label}
+                            </span>
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-extrabold ${
+                              days === 0
+                                ? "bg-otto-green text-white"
+                                : "bg-otto-amber-soft text-otto-amber"
+                            }`}
+                          >
+                            {lifeCountdownLabel(days)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </>
                 ) : (
-                  <EmptyRow text={viewingToday ? "No date reminders today" : "No date reminders"} />
+                  <EmptyRow text={viewingToday ? "No date reminders or holidays" : "No date reminders"} />
                 )}
               </TodaySection>
             </div>

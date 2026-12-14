@@ -63,6 +63,7 @@ import {
   fetchHistoryHighlights,
   fetchUpcomingHolidays,
   formatCountdown,
+  HOLIDAY_COUNTRY_STYLE,
   type HistoryHighlight,
   type HolidayRegion,
   type PublicHoliday,
@@ -1883,48 +1884,59 @@ function OnThisDay({
             </p>
           ) : (
             <div className="space-y-2">
-              {comingUp.map((item) => (
-                <div
-                  key={item.id}
-                  className={`flex items-start justify-between gap-3 rounded-2xl px-4 py-3 ${
-                    item.source === "life"
-                      ? "border border-otto-divider bg-otto-bg shadow-sm"
-                      : "bg-otto-surface"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          item.source === "life"
-                            ? "bg-otto-green-soft text-otto-green"
-                            : "bg-otto-bg text-otto-text-dim"
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                      <span className="text-[11px] font-medium text-otto-text-faint">
-                        {fmtDate(item.date)}
-                      </span>
-                    </div>
-                    <h3 className="mt-1 text-[14px] font-bold leading-snug text-otto-text">
-                      {item.title}
-                    </h3>
-                    <p className="mt-0.5 text-[12px] text-otto-text-dim">
-                      {item.subtitle}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                      item.daysUntil <= 3
-                        ? "bg-otto-green text-white"
-                        : "bg-otto-bg text-otto-text-dim"
+              {comingUp.map((item) => {
+                const countryStyle = item.country ? HOLIDAY_COUNTRY_STYLE[item.country] : null;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-start justify-between gap-3 rounded-2xl px-4 py-3 ${
+                      item.source === "life"
+                        ? "border border-otto-divider bg-otto-bg shadow-sm"
+                        : "bg-otto-surface"
                     }`}
+                    style={
+                      countryStyle
+                        ? { borderLeft: `3.5px solid ${countryStyle.bg}` }
+                        : undefined
+                    }
                   >
-                    {formatCountdown(item.daysUntil)}
-                  </span>
-                </div>
-              ))}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {countryStyle ? (
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.04em] text-white"
+                            style={{ background: countryStyle.bg }}
+                          >
+                            {countryStyle.short}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-otto-green-soft px-2 py-0.5 text-[10px] font-bold uppercase text-otto-green">
+                            {item.badge}
+                          </span>
+                        )}
+                        <span className="text-[11px] font-medium text-otto-text-faint">
+                          {fmtDate(item.date)}
+                        </span>
+                      </div>
+                      <h3 className="mt-1 text-[14px] font-bold leading-snug text-otto-text">
+                        {item.title}
+                      </h3>
+                      <p className="mt-0.5 text-[12px] text-otto-text-dim">
+                        {item.subtitle}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        item.daysUntil <= 3
+                          ? "bg-otto-green text-white"
+                          : "bg-otto-bg text-otto-text-dim"
+                      }`}
+                    >
+                      {formatCountdown(item.daysUntil)}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

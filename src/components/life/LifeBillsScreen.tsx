@@ -82,14 +82,20 @@ export function LifeBillsScreen() {
         This month
       </p>
       <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Bills</h1>
-      <div className="mt-4 grid grid-cols-2 gap-2 desk:hidden">
-        <div className="rounded-2xl bg-otto-surface px-4 py-3">
-          <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">Due this month</div>
-          <div className="mt-1 text-xl font-extrabold">{fmtMoney(dueTotal)}</div>
+      <div className="mt-4 grid grid-cols-3 gap-2 desk:hidden">
+        <div className="rounded-2xl bg-otto-surface px-3 py-2.5">
+          <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">Due</div>
+          <div className="mt-0.5 truncate text-[16px] font-extrabold">{fmtMoney(dueTotal)}</div>
         </div>
-        <div className="rounded-2xl bg-otto-surface px-4 py-3">
+        <div className="rounded-2xl bg-otto-surface px-3 py-2.5">
           <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">Unpaid</div>
-          <div className="mt-1 text-xl font-extrabold">{unpaidCount}</div>
+          <div className="mt-0.5 text-[16px] font-extrabold">{unpaidCount}</div>
+        </div>
+        <div className="rounded-2xl bg-otto-surface px-3 py-2.5">
+          <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">Late</div>
+          <div className={`mt-0.5 text-[16px] font-extrabold ${lateCount ? "text-otto-red" : ""}`}>
+            {lateCount}
+          </div>
         </div>
       </div>
       <div className="mt-4 hidden grid-cols-3 gap-3 desk:grid">
@@ -137,26 +143,55 @@ export function LifeBillsScreen() {
 
       <div className="mt-3 space-y-2 desk:hidden">
         {visible.map((bill) => {
+          const status = billStatus(bill, today);
           const when = billWhenLabel(bill, today);
+          const canMarkPaid = status.active && !status.paid;
+          const pillTone = status.paid
+            ? "bg-otto-green-soft text-otto-green"
+            : !status.active || !bill.dueSet
+              ? "bg-otto-bg text-otto-text-dim"
+              : status.days < 0
+                ? "bg-otto-red-soft text-otto-red"
+                : status.days <= 3
+                  ? "bg-otto-amber-soft text-otto-amber"
+                  : "bg-otto-bg text-otto-text-dim";
           return (
-            <button
+            <div
               key={bill.id}
-              type="button"
-              onClick={() => setSelected(bill)}
-              className="flex w-full items-center gap-3 rounded-2xl bg-otto-surface px-4 py-3 text-left"
+              className="flex items-center gap-2.5 rounded-2xl bg-otto-surface px-3.5 py-3"
             >
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setSelected(bill)}
+                className="min-w-0 flex-1 text-left"
+              >
+                <span className="flex items-baseline justify-between gap-2">
                   <span className="truncate text-[15px] font-extrabold">{bill.name}</span>
-                  <span className="shrink-0 text-[14px] font-bold">
+                  <span className="shrink-0 text-[14px] font-extrabold">
                     {bill.amount != null ? fmtMoney(bill.amount) : "—"}
                   </span>
                 </span>
-                <span className="mt-0.5 block truncate text-[12px] text-otto-text-dim">
-                  {BILL_FREQUENCY_LABEL[bill.frequency]} · {when}
+                <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-otto-text-dim">
+                  <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${pillTone}`}>
+                    {when}
+                  </span>
+                  <span>
+                    {BILL_CATEGORY_LABEL[bill.category]} · {BILL_FREQUENCY_LABEL[bill.frequency]}
+                  </span>
                 </span>
-              </span>
-            </button>
+              </button>
+              {canMarkPaid && (
+                <button
+                  type="button"
+                  disabled={readonly}
+                  onClick={() => void togglePaid(bill)}
+                  aria-label={`Mark ${bill.name} paid`}
+                  className="shrink-0 rounded-full bg-otto-green px-3 py-1.5 text-[11px] font-bold text-black disabled:opacity-40"
+                >
+                  Paid
+                </button>
+              )}
+            </div>
           );
         })}
         {!loading && visible.length === 0 && (

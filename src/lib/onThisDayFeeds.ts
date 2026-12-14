@@ -3,11 +3,33 @@ import type { LifeItem } from "@/types/life";
 
 export type HolidayRegion = "US_IN" | "US" | "IN" | "none";
 
+export type HolidayCountry = "US" | "IN";
+
+export const HOLIDAY_COUNTRY_STYLE: Record<
+  HolidayCountry,
+  { label: string; short: string; bg: string; softBg: string; border: string }
+> = {
+  US: {
+    label: "US holiday",
+    short: "US",
+    bg: "#2b5ea8",
+    softBg: "rgba(43, 94, 168, 0.14)",
+    border: "rgba(43, 94, 168, 0.35)",
+  },
+  IN: {
+    label: "India holiday",
+    short: "IN",
+    bg: "#c46210",
+    softBg: "rgba(196, 98, 16, 0.14)",
+    border: "rgba(196, 98, 16, 0.35)",
+  },
+};
+
 export type PublicHoliday = {
   id: string;
   date: string; // YYYY-MM-DD
   name: string;
-  country: "US" | "IN";
+  country: HolidayCountry;
   daysUntil: number;
 };
 
@@ -26,6 +48,7 @@ export type ComingUpItem = {
   subtitle: string;
   badge: string;
   source: "life" | "holiday";
+  country?: HolidayCountry;
 };
 
 type RawHoliday = { date: string; name: string; localName?: string };
@@ -237,6 +260,7 @@ export function buildComingUpList(
       subtitle: h.country === "US" ? "US public holiday" : "India holiday",
       badge: h.country,
       source: "holiday",
+      country: h.country,
     });
   }
 

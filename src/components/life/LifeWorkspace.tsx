@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CalendarHeart, EyeOff, Pencil, Plus, Star, Trash2, X } from "lucide-react";
 import { ActionSheet, SheetAction } from "@/components/ui/ActionSheet";
 import { LifeBillsScreen } from "@/components/life/LifeBillsScreen";
@@ -25,8 +25,18 @@ import {
   lifeIdentityKey,
   lifeOccasionLabel,
 } from "@/lib/life";
-import { lifeTaskKey } from "@/lib/lifeTasks";
+import { isoDay, lifeTaskKey } from "@/lib/lifeTasks";
 import { lifeExportCsv, lifeExportJson, type LifeExportOptions } from "@/lib/lifeTransfer";
+import {
+  JOURNAL_PREFERENCES_EVENT,
+  readJournalPreferences,
+} from "@/lib/journalPreferences";
+import {
+  fetchUpcomingHolidays,
+  HOLIDAY_COUNTRY_STYLE,
+  type HolidayRegion,
+  type PublicHoliday,
+} from "@/lib/onThisDayFeeds";
 import type { LifeCategory, LifeInput, LifeItem, LifeListItemInput, LifeTaskInput } from "@/types/life";
 import { EMPTY_LIFE_INPUT, LIFE_CATEGORIES } from "@/types/life";
 
@@ -78,6 +88,27 @@ export function LifeWorkspace() {
   const [incoming, setIncoming] = useState<{ dates: LifeInput[]; tasks: LifeTaskInput[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [holidayRegion, setHolidayRegion] = useState<HolidayRegion>(() =>
+    readJournalPreferences().holidayRegion,
+  );
+  const [holidays, setHolidays] = useState<PublicHoliday[]>([]);
+
+  useEffect(() => {
+    const syncRegion = () => setHolidayRegion(readJournalPreferences().holidayRegion);
+    window.addEventListener(JOURNAL_PREFERENCES_EVENT, syncRegion);
+    return () => window.removeEventListener(JOURNAL_PREFERENCES_EVENT, syncRegion);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const todayIso = isoDay(new Date());
+    void fetchUpcomingHolidays(todayIso, holidayRegion, 90).then((list) => {
+      if (!cancelled) setHolidays(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [holidayRegion]);
 
   const visible = useMemo(() => {
     return items
@@ -243,6 +274,7 @@ export function LifeWorkspace() {
           lists={lists}
           listItems={listItems}
           bills={bills}
+          holidays={holidays}
           loading={loading}
           errors={[error, taskError, listError].filter(Boolean)}
           readonly={readonly}
@@ -340,7 +372,66 @@ export function LifeWorkspace() {
         </button>
       </div>
 
-      <LifeDatesOverview rows={datedRows} milestones={milestoneRows} />
+      <LifeDatesOverview rows={datedRows} milestones={milestoneRows} holidays={holidays} />
+
+      {/* Mobile highlight: Next up + quick milestone strip */}
+      {!loading && datedRows[0] && (
+        <div className="mb-4 space-y-2.5 desk:hidden">
+          <button
+            type="button"
+            onClick={() => setSelected(datedRows[0].item)}
+            className="flex w-full items-center gap-3 rounded-2xl bg-otto-surface px-4 py-3.5 text-left"
+          >
+            <span
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold text-white"
+              style={{ background: COLORS[datedRows[0].item.category] }}
+            >
+              {initials(datedRows[0].item.name)}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[10px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
+                Next up
+              </span>
+              <span className="block truncate text-[15px] font-extrabold">{datedRows[0].item.name}</span>
+              <span className="block truncate text-[12px] text-otto-text-dim">
+                {[lifeOccasionLabel(datedRows[0].item), LIFE_CATEGORY_LABEL[datedRows[0].item.category]]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </span>
+            <span
+              className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-extrabold ${
+                datedRows[0].days === 0
+                  ? "bg-otto-green text-white"
+                  : datedRows[0].days <= 7
+                    ? "bg-otto-amber-soft text-otto-amber"
+                    : "bg-otto-bg text-otto-text"
+              }`}
+            >
+              {lifeCountdownLabel(datedRows[0].days)}
+            </span>
+          </button>
+
+          {milestoneRows.length > 0 && (
+            <div className="-mx-[18px] flex gap-2 overflow-x-auto px-[18px] pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {milestoneRows.slice(0, 5).map(({ item, days }) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelected(item)}
+                  className="flex shrink-0 items-center gap-2 rounded-full bg-otto-surface px-3 py-1.5 text-left"
+                >
+                  <Star size={12} className="shrink-0 fill-current text-otto-amber" />
+                  <span className="max-w-[130px] truncate text-[12px] font-bold">{item.name}</span>
+                  <span className="text-[11px] font-extrabold text-otto-text-dim">
+                    {lifeCountdownLabel(days)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="mb-4 overflow-x-auto">
         <div className="flex w-max gap-2">
@@ -422,7 +513,17 @@ export function LifeWorkspace() {
                         </span>
                       )}
                     </span>
-                    <span className={`shrink-0 text-right font-extrabold ${item.milestone ? "text-[15px]" : "text-[13px]"}`}>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-right font-extrabold ${
+                        days === 0
+                          ? "bg-otto-green text-white text-[12px]"
+                          : days > 0 && days <= 7
+                            ? "bg-otto-amber-soft text-otto-amber text-[12px]"
+                            : item.milestone
+                              ? "bg-otto-bg text-otto-text text-[13px]"
+                              : "bg-otto-bg text-otto-text-dim text-[12px]"
+                      }`}
+                    >
                       {lifeCountdownLabel(days)}
                     </span>
                   </button>
@@ -431,6 +532,67 @@ export function LifeWorkspace() {
             </div>
           </section>
         ))
+      )}
+
+      {(filter === "all" || filter === "holiday") && holidays.length > 0 && (
+        <section className="mb-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-otto-text-faint">
+              Public holidays · next 90 days
+            </h2>
+            <div className="flex items-center gap-2.5 text-[10.5px] font-bold text-otto-text-dim">
+              <span className="flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full" style={{ background: HOLIDAY_COUNTRY_STYLE.US.bg }} />
+                US
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full" style={{ background: HOLIDAY_COUNTRY_STYLE.IN.bg }} />
+                IN
+              </span>
+            </div>
+          </div>
+          <div className="overflow-hidden rounded-2xl bg-otto-surface desk:grid desk:grid-cols-2">
+            {holidays.map((h) => {
+              const style = HOLIDAY_COUNTRY_STYLE[h.country];
+              const dateLabel = new Date(`${h.date}T00:00:00`).toLocaleDateString(undefined, {
+                month: "short",
+                day: "numeric",
+                weekday: "short",
+              });
+              return (
+                <div
+                  key={h.id}
+                  className="flex items-center gap-3 border-b border-otto-divider px-3 py-3 last:border-b-0 desk:border-b desk:odd:border-r"
+                  style={{ borderLeft: `3.5px solid ${style.bg}` }}
+                >
+                  <span
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold text-white"
+                    style={{ background: style.bg }}
+                  >
+                    {style.short}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14.5px] font-bold">{h.name}</span>
+                    <span className="block truncate text-[12px] text-otto-text-dim">
+                      {dateLabel} · {style.label}
+                    </span>
+                  </span>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-extrabold ${
+                      h.daysUntil === 0
+                        ? "bg-otto-green text-white"
+                        : h.daysUntil <= 7
+                          ? "bg-otto-amber-soft text-otto-amber"
+                          : "bg-otto-bg text-otto-text-dim"
+                    }`}
+                  >
+                    {lifeCountdownLabel(h.daysUntil)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
       </>
       )}

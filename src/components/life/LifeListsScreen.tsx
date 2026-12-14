@@ -96,21 +96,39 @@ export function LifeListsScreen({
       )}
       {notice && <p className="mb-3 text-[13px] text-otto-text-dim">{notice}</p>}
       {!loading && lists.length > 0 && (
-        <div className="mb-4 hidden grid-cols-3 gap-3 desk:grid">
-          <LifeStatCard label="Open" value={String(openTotal)} hint="Across all lists" />
-          <LifeStatCard
-            label="Overdue"
-            value={String(overdueTotal)}
-            hint={overdueTotal ? "Past their due date" : "Nothing overdue"}
-            tone={overdueTotal ? "danger" : "default"}
-          />
-          <LifeStatCard
-            label="Completed"
-            value={`${doneTotal} of ${items.length}`}
-            hint={`${Math.round(donePercent)}% done`}
-            progress={donePercent}
-          />
-        </div>
+        <>
+          <div className="mb-3 grid grid-cols-3 gap-2 desk:hidden">
+            <div className="rounded-2xl bg-otto-surface px-3 py-2.5">
+              <p className="text-[10px] font-bold uppercase tracking-[0.06em] text-otto-text-faint">Open</p>
+              <p className="mt-0.5 text-[18px] font-extrabold">{openTotal}</p>
+            </div>
+            <div className="rounded-2xl bg-otto-surface px-3 py-2.5">
+              <p className="text-[10px] font-bold uppercase tracking-[0.06em] text-otto-text-faint">Overdue</p>
+              <p className={`mt-0.5 text-[18px] font-extrabold ${overdueTotal ? "text-otto-red" : ""}`}>
+                {overdueTotal}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-otto-surface px-3 py-2.5">
+              <p className="text-[10px] font-bold uppercase tracking-[0.06em] text-otto-text-faint">Done</p>
+              <p className="mt-0.5 text-[18px] font-extrabold text-otto-green">{Math.round(donePercent)}%</p>
+            </div>
+          </div>
+          <div className="mb-4 hidden grid-cols-3 gap-3 desk:grid">
+            <LifeStatCard label="Open" value={String(openTotal)} hint="Across all lists" />
+            <LifeStatCard
+              label="Overdue"
+              value={String(overdueTotal)}
+              hint={overdueTotal ? "Past their due date" : "Nothing overdue"}
+              tone={overdueTotal ? "danger" : "default"}
+            />
+            <LifeStatCard
+              label="Completed"
+              value={`${doneTotal} of ${items.length}`}
+              hint={`${Math.round(donePercent)}% done`}
+              progress={donePercent}
+            />
+          </div>
+        </>
       )}
       {loading ? (
         <p className="text-sm text-otto-text-dim">Loading lists…</p>
@@ -134,13 +152,18 @@ export function LifeListsScreen({
                   setSelectedList(list);
                   setRename(list.name);
                 }}
-                className="mb-2 flex w-full items-baseline justify-between text-left"
+                className="mb-2 flex w-full items-center justify-between text-left"
               >
                 <span className="text-[15px] font-extrabold">{list.name}</span>
-                <span className="text-[12px] text-otto-text-dim">{open} open</span>
+                <span className="rounded-full bg-otto-surface px-2.5 py-0.5 text-[11px] font-bold text-otto-text-dim">
+                  {open} open
+                </span>
               </button>
               <div className="overflow-hidden rounded-2xl bg-otto-surface">
-                {rows.map((item) => (
+                {rows.map((item) => {
+                  const overdue = !item.done && Boolean(item.dueOn && item.dueOn < todayIso);
+                  const dueToday = !item.done && item.dueOn === todayIso;
+                  return (
                   <div key={item.id} className="flex items-center gap-3 border-b border-otto-divider px-3 py-3">
                     <button
                       type="button"
@@ -165,8 +188,22 @@ export function LifeListsScreen({
                       <span className={`block truncate text-[15px] ${item.done ? "text-otto-text-dim line-through" : "font-semibold"}`}>
                         {item.text}
                       </span>
-                      <span className="block text-[12px] text-otto-text-dim">
-                        {item.dueOn ? `Due ${item.dueOn}` : "No date"}
+                      <span
+                        className={`block text-[12px] ${
+                          overdue
+                            ? "font-semibold text-otto-red"
+                            : dueToday
+                              ? "font-semibold text-otto-amber"
+                              : "text-otto-text-dim"
+                        }`}
+                      >
+                        {overdue
+                          ? `Overdue · ${item.dueOn}`
+                          : dueToday
+                            ? "Due today"
+                            : item.dueOn
+                              ? `Due ${item.dueOn}`
+                              : "No date"}
                       </span>
                     </button>
                     <button
@@ -175,14 +212,21 @@ export function LifeListsScreen({
                         setSelectedItem(item);
                         setDueOn(item.dueOn ?? "");
                       }}
-                      className="flex shrink-0 items-center gap-1 rounded-full bg-otto-bg px-2.5 py-1.5 text-[11px] font-bold text-otto-text-dim"
+                      className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold ${
+                        overdue
+                          ? "bg-otto-red-soft text-otto-red"
+                          : dueToday
+                            ? "bg-otto-amber-soft text-otto-amber"
+                            : "bg-otto-bg text-otto-text-dim"
+                      }`}
                       aria-label={`Set a date for ${item.text}`}
                     >
                       <Calendar size={13} />
-                      Date
+                      {overdue ? "Late" : dueToday ? "Today" : "Date"}
                     </button>
                   </div>
-                ))}
+                  );
+                })}
                 <form
                   className="flex gap-2 px-3 py-2"
                   onSubmit={(event) => {

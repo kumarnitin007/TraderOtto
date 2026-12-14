@@ -2,6 +2,7 @@
 
 import { Star } from "lucide-react";
 import { LIFE_CATEGORY_LABEL, lifeCountdownLabel, lifeOccasionLabel } from "@/lib/life";
+import { HOLIDAY_COUNTRY_STYLE, type PublicHoliday } from "@/lib/onThisDayFeeds";
 import type { LifeCategory, LifeItem } from "@/types/life";
 
 export const LIFE_COLORS: Record<LifeCategory, string> = {
@@ -34,12 +35,15 @@ function initials(name: string) {
 export function LifeDatesOverview({
   rows,
   milestones,
+  holidays = [],
 }: {
   rows: LifeDateRow[];
   milestones: LifeDateRow[];
+  holidays?: PublicHoliday[];
 }) {
   const [next, then] = rows;
-  const upcomingWindow = rows.filter((row) => row.days <= HORIZON_DAYS);
+  const upcomingWindow = rows.filter((row) => row.days >= 0 && row.days <= HORIZON_DAYS);
+  const holidayWindow = holidays.filter((h) => h.daysUntil >= 0 && h.daysUntil <= HORIZON_DAYS);
 
   return (
     <div className="mb-5 hidden space-y-4 desk:block">
@@ -105,11 +109,25 @@ export function LifeDatesOverview({
           <div>
             <p className="text-[14px] font-extrabold">Next 100 days</p>
             <p className="text-[12px] text-otto-text-dim">
-              {upcomingWindow.length
-                ? `${upcomingWindow.length} ${upcomingWindow.length === 1 ? "date" : "dates"} in the window`
+              {upcomingWindow.length + holidayWindow.length
+                ? `${upcomingWindow.length} ${upcomingWindow.length === 1 ? "date" : "dates"}${
+                    holidayWindow.length ? ` · ${holidayWindow.length} public holidays` : ""
+                  }`
                 : "Nothing in the window"}
             </p>
           </div>
+          {holidayWindow.length > 0 && (
+            <div className="flex items-center gap-3 text-[11px] font-semibold text-otto-text-dim">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: HOLIDAY_COUNTRY_STYLE.US.bg }} />
+                US
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: HOLIDAY_COUNTRY_STYLE.IN.bg }} />
+                IN
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="space-y-2.5">
@@ -133,6 +151,18 @@ export function LifeDatesOverview({
                       title={`${item.name} · ${lifeCountdownLabel(days)}`}
                       className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-otto-surface"
                       style={{ left: `${(days / HORIZON_DAYS) * 100}%`, background: LIFE_COLORS[item.category] }}
+                    />
+                  ))}
+                {lane.categories.includes("holiday") &&
+                  holidayWindow.map((h) => (
+                    <span
+                      key={h.id}
+                      title={`${h.name} (${h.country}) · ${lifeCountdownLabel(h.daysUntil)}`}
+                      className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-otto-surface"
+                      style={{
+                        left: `${(h.daysUntil / HORIZON_DAYS) * 100}%`,
+                        background: HOLIDAY_COUNTRY_STYLE[h.country].bg,
+                      }}
                     />
                   ))}
               </div>
