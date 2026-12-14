@@ -231,7 +231,7 @@ export function LifeWorkspace() {
     );
   }
 
-  const wideDesktop = tab === "today" || tab === "dates";
+  const wideDesktop = tab !== "settings";
 
   return (
     <div className={`mx-auto pb-8 max-w-[720px] ${wideDesktop ? "desk:max-w-[960px]" : ""}`}>

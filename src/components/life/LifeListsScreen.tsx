@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { Calendar, CalendarCheck, Check, ListTodo, Pencil, Plus, Trash2 } from "lucide-react";
 import { ActionSheet, SheetAction } from "@/components/ui/ActionSheet";
+import { isoDay } from "@/lib/lifeTasks";
+import { LifeStatCard } from "@/components/life/LifeStatCard";
 import type { LifeList, LifeListItem, LifeListItemInput } from "@/types/life";
 
 export function LifeListsScreen({
@@ -35,6 +37,12 @@ export function LifeListsScreen({
   const [rename, setRename] = useState("");
   const [selectedItem, setSelectedItem] = useState<LifeListItem | null>(null);
   const [dueOn, setDueOn] = useState("");
+
+  const todayIso = isoDay(new Date());
+  const openTotal = items.filter((item) => !item.done).length;
+  const overdueTotal = items.filter((item) => !item.done && item.dueOn && item.dueOn < todayIso).length;
+  const doneTotal = items.length - openTotal;
+  const donePercent = items.length ? (doneTotal / items.length) * 100 : 0;
 
   return (
     <div>
@@ -87,6 +95,23 @@ export function LifeListsScreen({
         </p>
       )}
       {notice && <p className="mb-3 text-[13px] text-otto-text-dim">{notice}</p>}
+      {!loading && lists.length > 0 && (
+        <div className="mb-4 hidden grid-cols-3 gap-3 desk:grid">
+          <LifeStatCard label="Open" value={String(openTotal)} hint="Across all lists" />
+          <LifeStatCard
+            label="Overdue"
+            value={String(overdueTotal)}
+            hint={overdueTotal ? "Past their due date" : "Nothing overdue"}
+            tone={overdueTotal ? "danger" : "default"}
+          />
+          <LifeStatCard
+            label="Completed"
+            value={`${doneTotal} of ${items.length}`}
+            hint={`${Math.round(donePercent)}% done`}
+            progress={donePercent}
+          />
+        </div>
+      )}
       {loading ? (
         <p className="text-sm text-otto-text-dim">Loading lists…</p>
       ) : lists.length === 0 ? (
@@ -95,13 +120,14 @@ export function LifeListsScreen({
           <p className="mt-1 text-[13px] text-otto-text-dim">Add a list for groceries, errands, or anything else.</p>
         </div>
       ) : (
-        lists.map((list) => {
+        <div className="desk:grid desk:grid-cols-3 desk:items-start desk:gap-4">
+        {lists.map((list) => {
           const rows = items
             .filter((item) => item.listId === list.id)
             .sort((left, right) => Number(left.done) - Number(right.done) || left.createdAt.localeCompare(right.createdAt));
           const open = rows.filter((item) => !item.done).length;
           return (
-            <section key={list.id} className="mb-4">
+            <section key={list.id} className="mb-4 desk:mb-0">
               <button
                 type="button"
                 onClick={() => {
@@ -210,7 +236,8 @@ export function LifeListsScreen({
               </div>
             </section>
           );
-        })
+        })}
+        </div>
       )}
 
       {selectedList && (

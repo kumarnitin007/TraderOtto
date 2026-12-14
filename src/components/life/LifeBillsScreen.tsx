@@ -13,10 +13,12 @@ import {
   billsForList,
   dueThisMonthTotal,
   monthKey,
+  pendingBills,
   type BillListFilter,
   type BillSort,
 } from "@/lib/bills";
 import { fmtMoney } from "@/lib/pnl";
+import { LifeStatCard } from "@/components/life/LifeStatCard";
 import { BILL_CATEGORIES, BILL_FREQUENCIES, type Bill, type BillCategory, type BillFrequency } from "@/types/bill";
 
 const FILTERS: { id: BillListFilter; label: string }[] = [
@@ -43,6 +45,13 @@ export function LifeBillsScreen() {
     const status = billStatus(bill, today);
     return status.active && !status.paid;
   }).length;
+  const pending = pendingBills(bills, today);
+  const lateCount = pending.filter((row) => row.days < 0).length;
+  const largest = bills
+    .filter((bill) => bill.amount != null)
+    .sort((left, right) => (right.amount ?? 0) - (left.amount ?? 0))
+    .slice(0, 5);
+  const largestMax = largest[0]?.amount ?? 0;
 
   async function saveBill(input: Parameters<typeof save>[0], id?: string) {
     setNotice("");
@@ -73,7 +82,7 @@ export function LifeBillsScreen() {
         This month
       </p>
       <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Bills</h1>
-      <div className="mt-4 grid grid-cols-2 gap-2">
+      <div className="mt-4 grid grid-cols-2 gap-2 desk:hidden">
         <div className="rounded-2xl bg-otto-surface px-4 py-3">
           <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">Due this month</div>
           <div className="mt-1 text-xl font-extrabold">{fmtMoney(dueTotal)}</div>
@@ -82,6 +91,16 @@ export function LifeBillsScreen() {
           <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">Unpaid</div>
           <div className="mt-1 text-xl font-extrabold">{unpaidCount}</div>
         </div>
+      </div>
+      <div className="mt-4 hidden grid-cols-3 gap-3 desk:grid">
+        <LifeStatCard label="Due this month" value={fmtMoney(dueTotal)} hint={`${unpaidCount} unpaid`} />
+        <LifeStatCard label="Unpaid" value={String(unpaidCount)} hint="Bills still to pay this month" />
+        <LifeStatCard
+          label="Running late"
+          value={String(lateCount)}
+          hint={lateCount ? "Past their due day" : "Nothing late"}
+          tone={lateCount ? "danger" : "default"}
+        />
       </div>
       {error && <p className="mt-3 text-[12px] text-otto-red">{error}</p>}
       {notice && <p className="mt-3 text-[12px] text-otto-red">{notice}</p>}
@@ -116,20 +135,9 @@ export function LifeBillsScreen() {
         </select>
       </label>
 
-      <div className="mt-3 space-y-2">
+      <div className="mt-3 space-y-2 desk:hidden">
         {visible.map((bill) => {
-          const status = billStatus(bill, today);
-          const when = status.paid
-            ? "Paid"
-            : !status.active
-              ? "Not this month"
-              : !bill.dueSet
-                ? "No due day"
-                : status.days < 0
-                  ? `${Math.abs(status.days)}d late`
-                  : status.days === 0
-                    ? "Due today"
-                    : `Due in ${status.days}d`;
+          const when = billWhenLabel(bill, today);
           return (
             <button
               key={bill.id}
@@ -158,6 +166,119 @@ export function LifeBillsScreen() {
               : "Nothing matches this filter."}
           </p>
         )}
+      </div>
+
+      <div className="mt-4 hidden items-start gap-4 desk:grid desk:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="overflow-hidden rounded-2xl bg-otto-surface">
+          <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,0.9fr)_minmax(0,1.5fr)] items-center gap-3 border-b border-otto-divider px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-otto-text-faint">
+            <span>Bill</span>
+            <span>Category</span>
+            <span>Frequency</span>
+            <span>Due</span>
+            <span className="text-right">Amount</span>
+            <span>Status</span>
+          </div>
+          {visible.map((bill) => {
+            const status = billStatus(bill, today);
+            const canMarkPaid = status.active && !status.paid;
+            return (
+              <div
+                key={bill.id}
+                className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,0.9fr)_minmax(0,1.5fr)] items-center gap-3 border-b border-otto-divider px-4 py-3 last:border-b-0"
+              >
+                <button type="button" onClick={() => setSelected(bill)} className="min-w-0 text-left">
+                  <span className="block truncate text-[14px] font-bold">{bill.name}</span>
+                </button>
+                <span className="truncate text-[13px] text-otto-text-dim">{BILL_CATEGORY_LABEL[bill.category]}</span>
+                <span className="truncate text-[13px] text-otto-text-dim">{BILL_FREQUENCY_LABEL[bill.frequency]}</span>
+                <span className="truncate text-[13px]">{billWhen(bill)}</span>
+                <span className="text-right text-[13px] font-bold">
+                  {bill.amount != null ? fmtMoney(bill.amount) : "—"}
+                </span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className={`truncate text-[12px] font-semibold ${billStatusTone(bill, today)}`}>
+                    {billWhenLabel(bill, today)}
+                  </span>
+                  {canMarkPaid && (
+                    <button
+                      type="button"
+                      disabled={readonly}
+                      onClick={() => void togglePaid(bill)}
+                      className="shrink-0 rounded-full bg-otto-bg px-2.5 py-1 text-[11px] font-bold text-otto-text-dim disabled:opacity-40"
+                    >
+                      Mark paid
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+          {!loading && visible.length === 0 && (
+            <p className="px-4 py-5 text-[13px] text-otto-text-dim">
+              {bills.length === 0
+                ? "Add a monthly, twice-a-month, every-other-month, or yearly bill."
+                : "Nothing matches this filter."}
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-otto-surface p-4">
+            <p className="text-[14px] font-extrabold">Needs attention</p>
+            {pending.length ? (
+              <ul className="mt-3 space-y-3">
+                {pending.slice(0, 5).map((row) => (
+                  <li key={row.bill.id} className="flex items-center gap-3">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-bold">{row.bill.name}</span>
+                      <span
+                        className={`block truncate text-[12px] font-semibold ${
+                          row.days < 0 ? "text-otto-red" : row.days <= 3 ? "text-otto-amber" : "text-otto-text-dim"
+                        }`}
+                      >
+                        {row.label}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={readonly}
+                      onClick={() => void togglePaid(row.bill)}
+                      className="shrink-0 rounded-full bg-otto-green px-3 py-1.5 text-[11px] font-bold text-black disabled:opacity-40"
+                    >
+                      Mark paid
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-[13px] text-otto-text-dim">Nothing waiting this month.</p>
+            )}
+          </div>
+
+          <div className="rounded-2xl bg-otto-surface p-4">
+            <p className="text-[14px] font-extrabold">Largest bills</p>
+            {largest.length ? (
+              <ul className="mt-3 space-y-3">
+                {largest.map((bill) => (
+                  <li key={bill.id}>
+                    <span className="flex items-baseline justify-between gap-3 text-[13px]">
+                      <span className="truncate font-bold">{bill.name}</span>
+                      <span className="shrink-0 font-bold">{fmtMoney(bill.amount ?? 0)}</span>
+                    </span>
+                    <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-otto-divider">
+                      <span
+                        className="block h-full rounded-full bg-otto-green"
+                        style={{ width: `${largestMax ? ((bill.amount ?? 0) / largestMax) * 100 : 0}%` }}
+                      />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-3 text-[13px] text-otto-text-dim">Add amounts to see your largest bills.</p>
+            )}
+          </div>
+        </div>
       </div>
 
       {formBill || adding ? (
@@ -210,6 +331,26 @@ export function LifeBillsScreen() {
       )}
     </section>
   );
+}
+
+/** Short status for a bill this month: Paid, Not this month, Overdue, Due today, or Due in N days. */
+function billWhenLabel(bill: Bill, today: Date) {
+  const status = billStatus(bill, today);
+  if (status.paid) return "Paid";
+  if (!status.active) return "Not this month";
+  if (!bill.dueSet) return "No due day";
+  if (status.days < 0) return `${Math.abs(status.days)}d late`;
+  if (status.days === 0) return "Due today";
+  return `Due in ${status.days}d`;
+}
+
+function billStatusTone(bill: Bill, today: Date) {
+  const status = billStatus(bill, today);
+  if (status.paid) return "text-otto-green";
+  if (!status.active || !bill.dueSet) return "text-otto-text-dim";
+  if (status.days < 0) return "text-otto-red";
+  if (status.days <= 3) return "text-otto-amber";
+  return "text-otto-text-dim";
 }
 
 function BillForm({

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Check, CheckCheck, Pencil, Plus, Trash2 } from "lucide-react";
 import { ActionSheet, SheetAction } from "@/components/ui/ActionSheet";
-import { recentDayDots, taskProgress } from "@/lib/lifeTasks";
+import { isoDay, recentDayDots, taskProgress, weekStartMonday } from "@/lib/lifeTasks";
+import { LifeStatCard } from "@/components/life/LifeStatCard";
 import type { LifeTask, LifeTaskCheck, LifeTaskInput } from "@/types/life";
 import { EMPTY_LIFE_TASK } from "@/types/life";
 
@@ -42,6 +43,33 @@ export function LifeTasksScreen({
     const progress = taskProgress(task, checks);
     return !progress.doneToday && progress.count < progress.target;
   }).length;
+
+  // Desktop week grid: Monday through Sunday of the current week.
+  const today = new Date();
+  const todayIso = isoDay(today);
+  const weekStart = weekStartMonday(today);
+  const weekDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + index);
+    const iso = isoDay(date);
+    return {
+      iso,
+      label: date.toLocaleDateString(undefined, { weekday: "short" }),
+      future: iso > todayIso,
+    };
+  });
+  const weekStartIso = weekDays[0].iso;
+  const weekEndIso = weekDays[6].iso;
+  const doneToday = tasks.filter((task) => taskProgress(task, checks, today).doneToday).length;
+  const weekTarget = tasks.reduce((sum, task) => sum + (task.cadence === "daily" ? 7 : task.targetCount), 0);
+  const weekDone = tasks.reduce(
+    (sum, task) =>
+      sum +
+      checks.filter(
+        (check) => check.taskId === task.id && check.doneOn >= weekStartIso && check.doneOn <= weekEndIso,
+      ).length,
+    0,
+  );
+  const gridColumns = "grid-cols-[minmax(0,1.8fr)_repeat(7,minmax(0,0.6fr))_minmax(0,1.2fr)]";
 
   if (editing) {
     return (
@@ -103,7 +131,7 @@ export function LifeTasksScreen({
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl bg-otto-surface">
+        <div className="overflow-hidden rounded-2xl bg-otto-surface desk:hidden">
           {tasks.map((task) => {
             const progress = taskProgress(task, checks);
             const met = progress.count >= progress.target;
@@ -150,6 +178,109 @@ export function LifeTasksScreen({
           })}
         </div>
       )}
+      {!loading && tasks.length > 0 && (
+        <div className="hidden desk:block">
+          <div className="mb-4 grid grid-cols-3 gap-3">
+            <LifeStatCard
+              label="Today"
+              value={`${doneToday} of ${tasks.length}`}
+              hint={openCount ? `${openCount} still open` : "All checked off"}
+              progress={(doneToday / tasks.length) * 100}
+            />
+            <LifeStatCard
+              label="This week"
+              value={`${weekDone} of ${weekTarget}`}
+              hint="Checks against weekly goals"
+              progress={weekTarget ? (weekDone / weekTarget) * 100 : 0}
+            />
+            <LifeStatCard label="Habits" value={String(tasks.length)} hint="Tracked on this list" />
+          </div>
+
+          <div className="overflow-hidden rounded-2xl bg-otto-surface">
+            <div
+              className={`grid ${gridColumns} items-center gap-2 border-b border-otto-divider px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-otto-text-faint`}
+            >
+              <span>Habit</span>
+              {weekDays.map((day) => (
+                <span
+                  key={day.iso}
+                  className={`text-center ${day.iso === todayIso ? "text-otto-text" : ""}`}
+                >
+                  {day.label}
+                </span>
+              ))}
+              <span>This week</span>
+            </div>
+            {tasks.map((task) => {
+              const progress = taskProgress(task, checks, today);
+              const weekCount = checks.filter(
+                (check) => check.taskId === task.id && check.doneOn >= weekStartIso && check.doneOn <= weekEndIso,
+              ).length;
+              const weekGoal = task.cadence === "daily" ? 7 : task.targetCount;
+              return (
+                <div
+                  key={task.id}
+                  className={`grid ${gridColumns} items-center gap-2 border-b border-otto-divider px-4 py-3 last:border-b-0`}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-[14px] font-bold">{task.name}</span>
+                    <span className="block truncate text-[12px] text-otto-text-dim">
+                      {task.cadence === "daily" ? "Every day" : `${task.targetCount} a week`}
+                    </span>
+                  </span>
+                  {weekDays.map((day) => {
+                    const done = checks.some((check) => check.taskId === task.id && check.doneOn === day.iso);
+                    if (day.iso === todayIso) {
+                      return (
+                        <span key={day.iso} className="flex justify-center">
+                          <button
+                            type="button"
+                            disabled={readonly}
+                            aria-label={done ? `Undo ${task.name}` : `Mark ${task.name} done today`}
+                            onClick={() => void onToggle(task.id)}
+                            className={`flex h-8 w-8 items-center justify-center rounded-full border-2 disabled:opacity-40 ${
+                              done
+                                ? "border-otto-green bg-otto-green text-white"
+                                : "border-otto-text/40 text-transparent hover:border-otto-green"
+                            }`}
+                          >
+                            <Check size={14} />
+                          </button>
+                        </span>
+                      );
+                    }
+                    return (
+                      <span key={day.iso} className="flex justify-center">
+                        <span
+                          className={`h-2.5 w-2.5 rounded-full ${
+                            done
+                              ? "bg-otto-green"
+                              : day.future
+                                ? "bg-otto-divider/50"
+                                : "border border-otto-divider"
+                          }`}
+                        />
+                      </span>
+                    );
+                  })}
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-bold">
+                      {weekCount} of {weekGoal}
+                    </span>
+                    <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-otto-divider">
+                      <span
+                        className="block h-full bg-otto-green"
+                        style={{ width: `${Math.min(100, (weekCount / weekGoal) * 100)}%` }}
+                      />
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {selected && (
         <ActionSheet
           title={selected.name}
