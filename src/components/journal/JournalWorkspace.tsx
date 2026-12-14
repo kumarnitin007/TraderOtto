@@ -6,6 +6,8 @@ import {
   ArrowUp,
   BookOpen,
   CalendarDays,
+  ExternalLink,
+  Globe,
   Maximize2,
   NotebookPen,
   Pencil,
@@ -13,6 +15,7 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Star,
   StickyNote,
   Trash2,
@@ -55,8 +58,18 @@ import {
   writeJournalPreferences,
   type JournalPrefs,
 } from "@/lib/journalPreferences";
+import {
+  buildComingUpList,
+  fetchHistoryHighlights,
+  fetchUpcomingHolidays,
+  formatCountdown,
+  type HistoryHighlight,
+  type HolidayRegion,
+  type PublicHoliday,
+} from "@/lib/onThisDayFeeds";
 import { fmtDate, todayISO } from "@/lib/pnl";
 import type { JournalEntry, JournalInput, JournalKind } from "@/types/journal";
+import type { LifeItem } from "@/types/life";
 
 type JournalTab = "entries" | "notes" | "add" | "day" | "settings";
 
@@ -82,7 +95,12 @@ export function JournalWorkspace() {
   const [picked, setPicked] = useState<JournalEntry | null>(null);
   const [viewing, setViewing] = useState<JournalEntry | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [draftSeed, setDraftSeed] = useState<{ body?: string; tag?: string } | null>(null);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [draftSeed, setDraftSeed] = useState<{
+    kind?: JournalKind;
+    body?: string;
+    tag?: string;
+  } | null>(null);
   const [tab, setTab] = useScreenOption("journalTab");
   const [prefs, setPrefs] = useState<JournalPrefs>(readJournalPreferences);
   const [booksPrefs, setBooksPrefs] = useState<BooksPreferences>(() =>
@@ -149,7 +167,7 @@ export function JournalWorkspace() {
     writeJournalPreferences(next);
   }
 
-  function startNewEntry(seed?: { body?: string; tag?: string }) {
+  function startNewEntry(seed?: { kind?: JournalKind; body?: string; tag?: string }) {
     setEditing(null);
     setDraftSeed(seed ?? null);
     setTab("add");
@@ -166,12 +184,12 @@ export function JournalWorkspace() {
     void journal.update(neighbor.id, { sortOrder: note.sortOrder });
   }
 
-  const isEntriesSplit = tab === "entries" && !editing;
+  const isSplitView = (tab === "entries" || tab === "notes" || tab === "day") && !editing;
 
   return (
     <div
       className={`${
-        isEntriesSplit ? "mx-auto max-w-[1040px]" : "mx-auto max-w-[720px]"
+        isSplitView ? "mx-auto max-w-[1040px]" : "mx-auto max-w-[720px]"
       } pb-28`}
     >
       {journal.error && (
@@ -245,11 +263,60 @@ export function JournalWorkspace() {
         )
       )}
       {tab === "notes" && !editing && (
-        <NotesScreen notes={notes} loading={journal.loading} onOpen={setPicked} />
+        <NotesScreen
+          notes={notes}
+          today={today}
+          loading={journal.loading}
+          readonly={journal.readonly}
+          selectedId={selectedNoteId}
+          onSelectId={setSelectedNoteId}
+          onOpenMobile={setPicked}
+          onEdit={setEditing}
+          onStartNew={(seed) => startNewEntry({ kind: "note", ...seed })}
+          onTogglePin={(note) =>
+            void journal.update(note.id, { pinned: !note.pinned })
+          }
+          onToggleStar={(note) =>
+            void journal.update(note.id, { favorite: !note.favorite })
+          }
+          onMove={move}
+          onAddTag={(note, nextTag) => {
+            const cleaned = nextTag.trim().replace(/^#/, "");
+            if (!cleaned || note.tags.includes(cleaned)) return;
+            void journal.update(note.id, { tags: [...note.tags, cleaned] });
+          }}
+          onAppendToNote={async (note, extra) => {
+            const text = extra.trim();
+            if (!text) return;
+            await journal.update(note.id, { body: `${note.body}\n\n${text}` });
+          }}
+          onQuickCreate={async (text) => {
+            const body = text.trim();
+            if (!body) return;
+            const created = await journal.add({
+              kind: "note",
+              body,
+              entryDate: today,
+              prompt: "",
+              tags: [],
+            });
+            if (created?.id) setSelectedNoteId(created.id);
+          }}
+          onDelete={(note) => {
+            if (window.confirm("Remove this note?")) {
+              void journal.remove(note.id);
+              if (selectedNoteId === note.id) setSelectedNoteId(null);
+            }
+          }}
+        />
       )}
       {tab === "add" && !editing && (
         <Composer
-          key={draftSeed ? `${draftSeed.body ?? ""}|${draftSeed.tag ?? ""}` : "blank"}
+          key={
+            draftSeed
+              ? `${draftSeed.kind ?? "entry"}|${draftSeed.body ?? ""}|${draftSeed.tag ?? ""}`
+              : "blank"
+          }
           seed={draftSeed ?? undefined}
           tags={prefs.suggestTags ? tags : []}
           showPrompt={prefs.promptOfDay}
@@ -257,7 +324,10 @@ export function JournalWorkspace() {
           onSave={async (input) => {
             const created = await journal.add(input);
             setDraftSeed(null);
-            if (created?.id && input.kind === "entry") setSelectedId(created.id);
+            if (created?.id) {
+              if (input.kind === "note") setSelectedNoteId(created.id);
+              else setSelectedId(created.id);
+            }
             setTab(input.kind === "note" ? "notes" : "entries");
           }}
         />
@@ -265,9 +335,16 @@ export function JournalWorkspace() {
       {tab === "day" && !editing && (
         <OnThisDay
           entries={onThisDay(journal.entries, today)}
+          totalEntries={entries.length}
+          streak={streak}
           occasions={lifeOnThisDay(life.items, today)}
+          allLifeItems={life.items}
           today={today}
+          holidayRegion={prefs.holidayRegion}
+          showHistory={prefs.showHistory}
+          readonly={journal.readonly}
           onOpen={setPicked}
+          onStartNew={startNewEntry}
         />
       )}
       {tab === "settings" && !editing && (
@@ -953,53 +1030,447 @@ function EntriesScreen({
 
 function NotesScreen({
   notes,
+  today,
   loading,
-  onOpen,
+  readonly,
+  selectedId,
+  onSelectId,
+  onOpenMobile,
+  onEdit,
+  onStartNew,
+  onTogglePin,
+  onToggleStar,
+  onMove,
+  onAddTag,
+  onAppendToNote,
+  onQuickCreate,
+  onDelete,
 }: {
   notes: JournalEntry[];
+  today: string;
   loading: boolean;
-  onOpen: (note: JournalEntry) => void;
+  readonly: boolean;
+  selectedId: string | null;
+  onSelectId: (id: string) => void;
+  onOpenMobile: (note: JournalEntry) => void;
+  onEdit: (note: JournalEntry) => void;
+  onStartNew: (seed?: { body?: string; tag?: string }) => void;
+  onTogglePin: (note: JournalEntry) => void;
+  onToggleStar: (note: JournalEntry) => void;
+  onMove: (note: JournalEntry, direction: -1 | 1) => void;
+  onAddTag: (note: JournalEntry, tag: string) => void;
+  onAppendToNote: (note: JournalEntry, text: string) => Promise<void>;
+  onQuickCreate: (text: string) => Promise<void>;
+  onDelete: (note: JournalEntry) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<string>("all");
+  const [addingTag, setAddingTag] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
+  const [quickText, setQuickText] = useState("");
+  const [quickBusy, setQuickBusy] = useState(false);
+
+  const noteTags = useMemo(
+    () => Array.from(new Set(notes.flatMap((n) => n.tags))).slice(0, 12),
+    [notes]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return notes.filter((note) => {
+      if (filter === "pinned" && !note.pinned) return false;
+      if (filter === "starred" && !note.favorite) return false;
+      if (
+        filter !== "all" &&
+        filter !== "pinned" &&
+        filter !== "starred" &&
+        !note.tags.includes(filter)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        note.body.toLowerCase().includes(q) ||
+        note.tags.some((t) => t.toLowerCase().includes(q)) ||
+        note.entryDate.includes(q)
+      );
+    });
+  }, [notes, query, filter]);
+
+  const sections = useMemo(() => {
+    const pinned = filtered.filter((n) => n.pinned);
+    const starred = filtered.filter((n) => !n.pinned && n.favorite);
+    const other = filtered.filter((n) => !n.pinned && !n.favorite);
+    return [
+      { key: "pinned", label: "PINNED", items: pinned },
+      { key: "starred", label: "STARRED", items: starred },
+      { key: "notes", label: "ALL NOTES", items: other },
+    ].filter((s) => s.items.length > 0);
+  }, [filtered]);
+
+  const selectedNote = useMemo(() => {
+    if (filtered.length === 0) return null;
+    return filtered.find((n) => n.id === selectedId) ?? filtered[0];
+  }, [filtered, selectedId]);
+
+  const selectedParts = selectedNote ? noteTitle(selectedNote.body) : null;
+
+  async function submitQuick(mode: "append" | "new") {
+    if (!quickText.trim() || readonly) return;
+    setQuickBusy(true);
+    try {
+      if (mode === "append" && selectedNote) {
+        await onAppendToNote(selectedNote, quickText);
+      } else {
+        await onQuickCreate(quickText);
+      }
+      setQuickText("");
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+
   return (
-    <section>
-      <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Notes</h1>
-      <p className="mt-1 text-[12.5px] text-otto-text-dim">
-        Pin a note to the top, star the ones you want close, and move them within that group.
-      </p>
-      {notes.length === 0 && (
-        <p className="mt-4 rounded-2xl bg-otto-surface px-4 py-5 text-[13px] text-otto-text-dim">
-          {loading ? "Loading notes…" : "Quick notes keep the date you choose, starting with today."}
-        </p>
-      )}
-      <div className="mt-4 space-y-2">
-        {notes.map((note) => {
-          const { title, rest } = noteTitle(note.body);
-          return (
+    <section className="desk:grid desk:grid-cols-[340px_minmax(0,1fr)] desk:gap-0">
+      {/* Left/Middle Column: Notes List Pane */}
+      <div className="min-w-0 desk:border-r desk:border-otto-divider desk:pr-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-otto-text-faint desk:hidden">
+              {formatFullEntryDate(today)}
+            </p>
+            <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.4px]">
+              Notes
+            </h1>
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <span className="rounded-full bg-otto-surface px-3 py-1 text-[11.5px] font-semibold text-otto-text-dim desk:bg-transparent desk:px-0">
+              {notes.length} {notes.length === 1 ? "note" : "notes"}
+            </span>
             <button
-              key={note.id}
               type="button"
-              onClick={() => onOpen(note)}
-              className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left"
+              disabled={readonly}
+              onClick={() => onStartNew()}
+              className="hidden items-center gap-1.5 rounded-full bg-otto-green px-3 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-40 desk:inline-flex"
             >
-              <h2 className="text-[15px] font-extrabold leading-snug">{title}</h2>
-              {rest && (
-                <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
-                  {rest}
+              <Plus size={14} strokeWidth={2.5} />
+              <span>New note</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Search input */}
+        <div className="relative mt-3">
+          <Search
+            size={14}
+            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-otto-text-faint"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search notes"
+            aria-label="Search notes"
+            className="w-full rounded-xl border border-otto-divider bg-otto-bg py-2 pl-9 pr-3 text-[13px] text-otto-text placeholder:text-otto-text-faint"
+          />
+        </div>
+
+        {/* Mobile quick-start card */}
+        <div className="mt-3 rounded-2xl border border-otto-divider bg-otto-bg p-3.5 shadow-sm desk:hidden">
+          <button
+            type="button"
+            disabled={readonly}
+            onClick={() => onStartNew()}
+            className="block w-full text-left text-[15px] font-semibold text-otto-text disabled:opacity-40"
+          >
+            Jot a quick note…
+          </button>
+          <p className="mt-1 text-[12px] text-otto-text-dim">
+            Pin important notes to the top or star the ones you check often.
+          </p>
+        </div>
+
+        {/* Filter pills: All / Pinned / Starred / tags */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {[
+            { id: "all", label: "All" },
+            ...(notes.some((n) => n.pinned) ? [{ id: "pinned", label: "Pinned" }] : []),
+            ...(notes.some((n) => n.favorite) ? [{ id: "starred", label: "Starred" }] : []),
+            ...noteTags.map((tag) => ({ id: tag, label: tag })),
+          ].map((pill) => (
+            <button
+              key={pill.id}
+              type="button"
+              onClick={() => setFilter(filter === pill.id ? "all" : pill.id)}
+              className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors ${
+                filter === pill.id
+                  ? "bg-otto-text text-otto-bg"
+                  : "border border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text"
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Grouped notes list */}
+        {loading && notes.length === 0 ? (
+          <p className="mt-5 rounded-2xl bg-otto-surface px-4 py-5 text-[13px] text-otto-text-dim">
+            Loading notes…
+          </p>
+        ) : sections.length === 0 ? (
+          <p className="mt-5 rounded-2xl bg-otto-surface px-4 py-5 text-[13px] text-otto-text-dim">
+            {query || filter !== "all"
+              ? "No notes match your filter."
+              : "Quick notes keep the date you choose, starting with today."}
+          </p>
+        ) : (
+          <div className="mt-5 space-y-5">
+            {sections.map((section) => (
+              <div key={section.key}>
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.09em] text-otto-text-faint">
+                  {section.label}
                 </p>
-              )}
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-[10px] text-otto-text-faint">
-                  {fmtDate(note.entryDate)}
+                <div className="space-y-2">
+                  {section.items.map((note) => {
+                    const { title, rest } = noteTitle(note.body);
+                    const isSelected = selectedNote?.id === note.id;
+                    return (
+                      <button
+                        key={note.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectId(note.id);
+                          if (
+                            typeof window !== "undefined" &&
+                            window.innerWidth < 1024
+                          ) {
+                            onOpenMobile(note);
+                          }
+                        }}
+                        className={`block w-full rounded-2xl px-3.5 py-3 text-left transition-colors ${
+                          isSelected
+                            ? "bg-otto-surface desk:border desk:border-otto-divider desk:bg-otto-bg desk:shadow-sm"
+                            : "bg-otto-surface hover:bg-otto-surface-raise/70 desk:bg-transparent desk:hover:bg-otto-surface/60"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <h2 className="truncate text-[14.5px] font-bold leading-snug text-otto-text">
+                            {title}
+                          </h2>
+                          <span className="flex shrink-0 items-center gap-1 pt-0.5 text-otto-green">
+                            {note.pinned && <Pin size={12} />}
+                            {note.favorite && <Star size={12} />}
+                          </span>
+                        </div>
+                        {rest && (
+                          <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-[12.5px] leading-relaxed text-otto-text-dim">
+                            {rest}
+                          </p>
+                        )}
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[10.5px] text-otto-text-faint">
+                            {fmtDate(note.entryDate)}
+                          </span>
+                          {note.tags.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {note.tags.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="rounded-full border border-otto-divider bg-otto-bg px-2 py-0.5 text-[10px] font-semibold text-otto-text-dim"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Right Column: Desktop Note Detail Pane */}
+      <div className="hidden min-w-0 flex-col justify-between pl-8 pt-1 desk:flex desk:min-h-[640px]">
+        {selectedNote && selectedParts ? (
+          <>
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
+                  {formatFullEntryDate(selectedNote.entryDate)}
                 </span>
-                {note.tags[0] && (
-                  <span className="rounded-full bg-otto-bg px-2 py-0.5 text-[10px] font-semibold text-otto-text-dim">
-                    {note.tags[0]}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => setAddingTag((v) => !v)}
+                    className="rounded-full border border-otto-divider bg-otto-bg px-3 py-1 text-[11.5px] font-semibold text-otto-text-dim hover:text-otto-text disabled:opacity-40"
+                  >
+                    + Tag
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onTogglePin(selectedNote)}
+                    className={`rounded-full border px-3 py-1 text-[11.5px] font-semibold disabled:opacity-40 ${
+                      selectedNote.pinned
+                        ? "border-otto-green bg-otto-green-soft text-otto-green"
+                        : "border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text"
+                    }`}
+                  >
+                    {selectedNote.pinned ? "Pinned" : "Pin"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onToggleStar(selectedNote)}
+                    className={`rounded-full border px-3 py-1 text-[11.5px] font-semibold disabled:opacity-40 ${
+                      selectedNote.favorite
+                        ? "border-otto-green bg-otto-green-soft text-otto-green"
+                        : "border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text"
+                    }`}
+                  >
+                    {selectedNote.favorite ? "Starred" : "Star"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Move note up"
+                    disabled={readonly}
+                    onClick={() => onMove(selectedNote, -1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text disabled:opacity-40"
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Move note down"
+                    disabled={readonly}
+                    onClick={() => onMove(selectedNote, 1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-otto-divider bg-otto-bg text-otto-text-dim hover:text-otto-text disabled:opacity-40"
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onEdit(selectedNote)}
+                    className="rounded-full border border-otto-divider bg-otto-bg px-3 py-1 text-[11.5px] font-semibold text-otto-text-dim hover:text-otto-text disabled:opacity-40"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readonly}
+                    onClick={() => onDelete(selectedNote)}
+                    className="rounded-full border border-otto-divider bg-otto-bg px-3 py-1 text-[11.5px] font-semibold text-otto-text-dim hover:text-otto-red disabled:opacity-40"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              <h2 className="mt-4 text-[28px] font-extrabold leading-tight tracking-[-0.4px] text-otto-text">
+                {selectedParts.title}
+              </h2>
+
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {selectedNote.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full border border-otto-divider bg-otto-surface px-2.5 py-0.5 text-[11px] font-semibold text-otto-text-dim"
+                  >
+                    {tag}
                   </span>
+                ))}
+                {addingTag && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (tagDraft.trim()) {
+                        onAddTag(selectedNote, tagDraft);
+                        setTagDraft("");
+                        setAddingTag(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={tagDraft}
+                      onChange={(e) => setTagDraft(e.target.value.slice(0, 24))}
+                      placeholder="Tag name"
+                      className="w-28 rounded-full border border-otto-divider bg-otto-bg px-2.5 py-0.5 text-[11px]"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-full bg-otto-text px-2.5 py-0.5 text-[11px] font-semibold text-otto-bg"
+                    >
+                      Add
+                    </button>
+                  </form>
                 )}
               </div>
+
+              {selectedParts.rest && (
+                <p className="mt-6 whitespace-pre-wrap text-[15.5px] leading-[1.7] text-otto-text">
+                  {selectedParts.rest}
+                </p>
+              )}
+            </div>
+
+            <div className="mt-10 rounded-2xl border border-otto-divider bg-otto-bg p-4 shadow-sm">
+              <textarea
+                rows={2}
+                value={quickText}
+                disabled={readonly || quickBusy}
+                onChange={(e) => setQuickText(e.target.value)}
+                placeholder="Add to this note, or jot a new quick note…"
+                className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-otto-text placeholder:text-otto-text-faint focus:outline-none"
+              />
+              {quickText.trim() && (
+                <div className="mt-2 flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={quickBusy}
+                    onClick={() => void submitQuick("append")}
+                    className="rounded-full border border-otto-divider bg-otto-surface px-3 py-1 text-[11.5px] font-semibold text-otto-text"
+                  >
+                    Append
+                  </button>
+                  <button
+                    type="button"
+                    disabled={quickBusy}
+                    onClick={() => void submitQuick("new")}
+                    className="rounded-full bg-otto-green px-3 py-1 text-[11.5px] font-semibold text-white"
+                  >
+                    New note
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center text-center">
+            <p className="text-[15px] font-semibold text-otto-text">No notes yet</p>
+            <p className="mt-1 max-w-xs text-[13px] text-otto-text-dim">
+              Keep scratchpads, lists, and quick ideas close at hand.
+            </p>
+            <button
+              type="button"
+              disabled={readonly}
+              onClick={() => onStartNew()}
+              className="mt-4 rounded-full bg-otto-green px-5 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
+            >
+              + New note
             </button>
-          );
-        })}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -1018,7 +1489,7 @@ function Composer({
   showPrompt: boolean;
   readonly: boolean;
   initial?: JournalEntry;
-  seed?: { body?: string; tag?: string };
+  seed?: { kind?: JournalKind; body?: string; tag?: string };
   onCancel?: () => void;
   onSave: (input: {
     kind: JournalKind;
@@ -1029,7 +1500,7 @@ function Composer({
   }) => Promise<void>;
 }) {
   const today = todayISO();
-  const [kind, setKind] = useState<JournalKind>(initial?.kind ?? "entry");
+  const [kind, setKind] = useState<JournalKind>(initial?.kind ?? seed?.kind ?? "entry");
   const [entryDate, setEntryDate] = useState(initial?.entryDate ?? today);
   const prompt = promptForDay(entryDate);
   const [body, setBody] = useState(initial?.body ?? seed?.body ?? "");
@@ -1160,74 +1631,304 @@ function Composer({
 
 function OnThisDay({
   entries,
+  totalEntries,
+  streak,
   occasions,
+  allLifeItems,
   today,
+  holidayRegion,
+  showHistory,
+  readonly,
   onOpen,
+  onStartNew,
 }: {
   entries: JournalEntry[];
+  totalEntries: number;
+  streak: number;
   occasions: ReturnType<typeof lifeOnThisDay>;
+  allLifeItems: LifeItem[];
   today: string;
+  holidayRegion: HolidayRegion;
+  showHistory: boolean;
+  readonly: boolean;
   onOpen: (entry: JournalEntry) => void;
+  onStartNew: (seed?: { kind?: JournalKind; body?: string; tag?: string }) => void;
 }) {
   const todayDate = new Date(`${today}T00:00:00`);
+  const prompt = promptForDay(today);
+  const [holidays, setHolidays] = useState<PublicHoliday[]>([]);
+  const [history, setHistory] = useState<HistoryHighlight[]>([]);
+  const [loadingFeeds, setLoadingFeeds] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingFeeds(true);
+    Promise.all([
+      fetchUpcomingHolidays(today, holidayRegion, 45),
+      showHistory ? fetchHistoryHighlights(today, 5) : Promise.resolve([]),
+    ])
+      .then(([hols, hist]) => {
+        if (!active) return;
+        setHolidays(hols);
+        setHistory(hist);
+      })
+      .finally(() => {
+        if (active) setLoadingFeeds(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [today, holidayRegion, showHistory]);
+
+  const comingUp = useMemo(
+    () => buildComingUpList(today, allLifeItems, holidays, 45),
+    [today, allLifeItems, holidays]
+  );
+
   return (
     <section>
-      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-otto-text-faint">
-        {fmtDate(today)}
-      </p>
-      <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">On this day</h1>
-      {occasions.length > 0 && (
-        <div className="mt-4 space-y-2">
-          {occasions.map((item) => {
-            const occasion = lifeOccasionLabel(item, todayDate);
-            return (
-              <article key={item.id} className="rounded-2xl bg-otto-surface px-4 py-3.5">
-                <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">
-                  {LIFE_CATEGORY_LABEL[item.category]}
-                  {item.repeats === "once" && item.year ? ` · ${item.year}` : ""}
-                </div>
-                <h2 className="mt-1 text-[15px] font-extrabold">{item.name}</h2>
-                {occasion && <p className="mt-1 text-[12px] text-otto-text-dim">{occasion}</p>}
-                {item.notes && (
-                  <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
-                    {item.notes}
-                  </p>
-                )}
-              </article>
-            );
-          })}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
+            {formatFullEntryDate(today)}
+          </p>
+          <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.4px]">
+            On this day
+          </h1>
         </div>
-      )}
-      {entries.length === 0 && occasions.length === 0 ? (
-        <p className="mt-4 rounded-2xl bg-otto-surface px-4 py-5 text-[13px] leading-relaxed text-otto-text-dim">
-          Journal entries from this date, including this year, show up here. Birthdays and other Life dates on this day do too.
-        </p>
-      ) : (
-        <div className="mt-4 space-y-2">
-          {entries.map((entry) => {
-            const { title, rest } = noteTitle(entry.body);
-            return (
-              <button
-                key={entry.id}
-                type="button"
-                onClick={() => onOpen(entry)}
-                className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left"
-              >
-                <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">
-                  {entry.entryDate.slice(0, 4)}
-                  {entry.kind === "note" ? " · Note" : ""}
-                </div>
-                <h2 className="mt-1 text-[15px] font-extrabold leading-snug">{title}</h2>
-                {rest && (
-                  <p className="mt-1 line-clamp-4 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
-                    {rest}
-                  </p>
-                )}
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-2 text-[11.5px] font-semibold">
+          <span className="rounded-full bg-otto-surface px-3 py-1 text-otto-green">
+            {streak}-day streak
+          </span>
+          <span className="rounded-full bg-otto-surface px-3 py-1 text-otto-text-dim">
+            {totalEntries} {totalEntries === 1 ? "entry" : "entries"}
+          </span>
         </div>
-      )}
+      </div>
+
+      <div className="mt-5 grid grid-cols-1 gap-6 desk:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+        {/* Left Column: Reflection Prompt + Your Memories Today + In History Today */}
+        <div className="space-y-5">
+          {/* Today's Reflection Prompt */}
+          <div className="rounded-2xl border border-otto-divider bg-otto-bg p-4 shadow-sm">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-otto-green">
+              <Sparkles size={12} />
+              <span>Today&apos;s prompt</span>
+            </div>
+            <p className="mt-1.5 text-[15px] font-semibold leading-snug text-otto-text">
+              {prompt}
+            </p>
+            <button
+              type="button"
+              disabled={readonly}
+              onClick={() => onStartNew({ kind: "entry" })}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-otto-green px-4 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-40"
+            >
+              <Plus size={14} strokeWidth={2.5} />
+              <span>Write for today</span>
+            </button>
+          </div>
+
+          {/* Your memories & Life dates today */}
+          <div>
+            <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.09em] text-otto-text-faint">
+              Your memories today
+            </p>
+            {occasions.length === 0 && entries.length === 0 ? (
+              <p className="rounded-2xl bg-otto-surface px-4 py-4 text-[13px] leading-relaxed text-otto-text-dim">
+                No past journal entries or Life occasions on {fmtDate(today)} yet. Write
+                an entry today and it will greet you here next year.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {occasions.map((item) => {
+                  const occasion = lifeOccasionLabel(item, todayDate);
+                  return (
+                    <article
+                      key={item.id}
+                      className="rounded-2xl border border-otto-green/30 bg-otto-green-soft/60 px-4 py-3.5"
+                    >
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-otto-green">
+                        {LIFE_CATEGORY_LABEL[item.category]}
+                        {item.repeats === "once" && item.year ? ` · ${item.year}` : ""}
+                      </div>
+                      <h2 className="mt-1 text-[15px] font-extrabold">{item.name}</h2>
+                      {occasion && (
+                        <p className="mt-0.5 text-[12px] text-otto-text-dim">{occasion}</p>
+                      )}
+                      {item.notes && (
+                        <p className="mt-1 line-clamp-3 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
+                          {item.notes}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+                {entries.map((entry) => {
+                  const { title, rest } = noteTitle(entry.body);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => onOpen(entry)}
+                      className="block w-full rounded-2xl bg-otto-surface px-4 py-3.5 text-left transition-colors hover:bg-otto-surface-raise/70"
+                    >
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-otto-text-faint">
+                        {entry.entryDate.slice(0, 4)}
+                        {entry.kind === "note" ? " · Note" : " · Journal"}
+                      </div>
+                      <h2 className="mt-1 text-[15px] font-extrabold leading-snug">
+                        {title}
+                      </h2>
+                      {rest && (
+                        <p className="mt-1 line-clamp-3 whitespace-pre-line text-[13px] leading-relaxed text-otto-text-dim">
+                          {rest}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* In history today (Wikimedia) */}
+          {showHistory && (
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.09em] text-otto-text-faint">
+                  <Globe size={11} />
+                  <span>In history today</span>
+                </p>
+                <span className="text-[10px] text-otto-text-faint">Wikipedia</span>
+              </div>
+              {loadingFeeds && history.length === 0 ? (
+                <p className="rounded-2xl bg-otto-surface px-4 py-4 text-[12.5px] text-otto-text-dim">
+                  Loading historical highlights…
+                </p>
+              ) : history.length === 0 ? (
+                <p className="rounded-2xl bg-otto-surface px-4 py-4 text-[12.5px] text-otto-text-dim">
+                  Historical highlights unavailable offline.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {history.map((item, idx) => (
+                    <div
+                      key={`${item.year}-${idx}`}
+                      className="rounded-2xl bg-otto-surface px-4 py-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <span className="w-11 shrink-0 pt-0.5 text-[13px] font-extrabold text-otto-green">
+                          {item.year}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] leading-relaxed text-otto-text">
+                            {item.text}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] font-semibold">
+                            {item.url && (
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-otto-text-dim hover:text-otto-text"
+                              >
+                                <span>Read more</span>
+                                <ExternalLink size={10} />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={readonly}
+                              onClick={() =>
+                                onStartNew({
+                                  kind: "entry",
+                                  body: `On this day in ${item.year}: ${item.text}\n\n`,
+                                  tag: "history",
+                                })
+                              }
+                              className="text-otto-green hover:underline disabled:opacity-40"
+                            >
+                              Write about this
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right Column: Coming up (Next 45 days: Otto Life + US/India Holidays) */}
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-[10px] font-bold uppercase tracking-[0.09em] text-otto-text-faint">
+              Coming up · next 45 days
+            </p>
+            <span className="text-[10px] text-otto-text-faint">
+              Life &amp; holidays
+            </span>
+          </div>
+
+          {loadingFeeds && comingUp.length === 0 ? (
+            <p className="rounded-2xl bg-otto-surface px-4 py-4 text-[12.5px] text-otto-text-dim">
+              Loading upcoming dates…
+            </p>
+          ) : comingUp.length === 0 ? (
+            <p className="rounded-2xl bg-otto-surface px-4 py-4 text-[12.5px] text-otto-text-dim">
+              No upcoming Life dates or holidays in the next 45 days.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {comingUp.map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex items-start justify-between gap-3 rounded-2xl px-4 py-3 ${
+                    item.source === "life"
+                      ? "border border-otto-divider bg-otto-bg shadow-sm"
+                      : "bg-otto-surface"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          item.source === "life"
+                            ? "bg-otto-green-soft text-otto-green"
+                            : "bg-otto-bg text-otto-text-dim"
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                      <span className="text-[11px] font-medium text-otto-text-faint">
+                        {fmtDate(item.date)}
+                      </span>
+                    </div>
+                    <h3 className="mt-1 text-[14px] font-bold leading-snug text-otto-text">
+                      {item.title}
+                    </h3>
+                    <p className="mt-0.5 text-[12px] text-otto-text-dim">
+                      {item.subtitle}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                      item.daysUntil <= 3
+                        ? "bg-otto-green text-white"
+                        : "bg-otto-bg text-otto-text-dim"
+                    }`}
+                  >
+                    {formatCountdown(item.daysUntil)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -1277,6 +1978,36 @@ function JournalSettings({
           detail="Offer tags you have used before"
           checked={prefs.suggestTags}
           onChange={(suggestTags) => onPrefs({ ...prefs, suggestTags })}
+        />
+      </SettingsGroup>
+      <SettingsGroup title="On this day & Coming up" className="mt-5">
+        <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+          <div className="min-w-0">
+            <div className="text-[14px] font-medium">Public holidays</div>
+            <div className="text-[12px] text-otto-text-faint">
+              Shown in Coming up alongside your Otto Life dates
+            </div>
+          </div>
+          <select
+            aria-label="Public holidays region"
+            value={prefs.holidayRegion}
+            onChange={(e) =>
+              onPrefs({ ...prefs, holidayRegion: e.target.value as HolidayRegion })
+            }
+            className="w-auto shrink-0 rounded-full border border-otto-divider bg-otto-bg px-3 py-1.5 text-[12px] font-semibold text-otto-text"
+          >
+            <option value="US_IN">US &amp; India</option>
+            <option value="US">United States</option>
+            <option value="IN">India</option>
+            <option value="none">Off</option>
+          </select>
+        </div>
+        <div className="mx-3.5 border-t border-otto-divider" />
+        <SettingsToggleRow
+          label="In history today"
+          detail="Curated Wikipedia highlights for today's calendar date"
+          checked={prefs.showHistory}
+          onChange={(showHistory) => onPrefs({ ...prefs, showHistory })}
         />
       </SettingsGroup>
       <SettingsGroup title="From books" className="mt-5">

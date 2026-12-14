@@ -136,10 +136,19 @@ function readBooksShape(value: unknown): BooksPreferences | null {
 function readJournalShape(value: unknown): JournalPrefs | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Partial<JournalPrefs>;
+  const holidayRegion =
+    row.holidayRegion === "US" ||
+    row.holidayRegion === "IN" ||
+    row.holidayRegion === "US_IN" ||
+    row.holidayRegion === "none"
+      ? row.holidayRegion
+      : "US_IN";
   return {
     showStreak: row.showStreak !== false,
     promptOfDay: row.promptOfDay !== false,
     suggestTags: row.suggestTags === true,
+    holidayRegion,
+    showHistory: row.showHistory !== false,
   };
 }
 
