@@ -609,8 +609,8 @@ export function BrokerScreen({
               </div>
             )}
 
-            <div className="mb-1 flex items-center gap-2">
-              <div className="hidden w-full rounded-full border border-otto-divider p-0.5 desk:inline-flex desk:w-auto">
+            <div className="mb-1 flex items-center gap-2 desk:flex-wrap">
+              <div className="hidden w-full shrink-0 rounded-full border border-otto-divider p-0.5 desk:inline-flex desk:w-auto">
                 {GROUPS.map((option) => (
                   <button
                     key={option.id}
@@ -624,8 +624,8 @@ export function BrokerScreen({
                   </button>
                 ))}
               </div>
-              <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1">
-                <div className="flex items-center gap-1.5">
+              <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 desk:mx-0 desk:flex-none desk:overflow-visible desk:px-0">
+                <div className="flex items-center gap-1.5 desk:flex-wrap">
                   {SCOPES.map((option) => {
                     const active = scope === option.id;
                     return (
@@ -649,12 +649,12 @@ export function BrokerScreen({
                 </div>
               </div>
               {accounts.length > 1 && (
-                <div className="relative hidden min-w-0 desk:block">
+                <div className="relative hidden shrink-0 desk:ml-auto desk:block">
                   <select
                     value={accountId}
                     onChange={(event) => changeAccount(event.target.value)}
                     aria-label="Account"
-                    className="max-w-[210px] appearance-none truncate rounded-full border border-otto-divider bg-transparent py-1.5 pl-3 pr-7 text-[11px] font-semibold text-otto-text-dim"
+                    className="w-auto max-w-[210px] appearance-none truncate rounded-full border border-otto-divider bg-otto-bg py-1.5 pl-3 pr-7 text-[11px] font-semibold text-otto-text-dim"
                   >
                     <option value="all">All accounts</option>
                     {accounts.map((account) => (

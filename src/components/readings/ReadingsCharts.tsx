@@ -180,16 +180,18 @@ export function ReadingsAreaChart({
             strokeWidth="1"
           />
           <text
-            x={padX + 4}
-            y={bandTopY - 3}
+            x={padX + plotW - 4}
+            y={bandTopY - 4}
+            textAnchor="end"
             fill="var(--rd-muted)"
             fontSize="9.5"
           >
             {series.bandMax}
           </text>
           <text
-            x={padX + 4}
-            y={bandBotY + 10}
+            x={padX + plotW - 4}
+            y={bandBotY + 11}
+            textAnchor="end"
             fill="var(--rd-muted)"
             fontSize="9.5"
           >

@@ -171,6 +171,33 @@ export class SupabaseReadingsRepository implements ReadingsRepository {
     return (data as TemplateRow[]).map(mapTemplate);
   }
 
+  /**
+   * Templates from Supabase carry UUID ids, which the seed list does not know about.
+   * Resolve them from the database first so the starting range is copied into the series.
+   */
+  private async resolveTemplate(
+    templateId: string | null | undefined,
+    templateSlug: string | null | undefined
+  ): Promise<ReadingTemplate | null> {
+    if (templateId && UUID_RE.test(templateId)) {
+      const { data } = await this.client
+        .from("reading_templates")
+        .select("*")
+        .eq("id", templateId)
+        .maybeSingle();
+      if (data) return mapTemplate(data as TemplateRow);
+    }
+    if (templateSlug) {
+      const { data } = await this.client
+        .from("reading_templates")
+        .select("*")
+        .eq("slug", templateSlug)
+        .maybeSingle();
+      if (data) return mapTemplate(data as TemplateRow);
+    }
+    return findSeedTemplate(templateId ?? templateSlug);
+  }
+
   async listSeries(): Promise<ReadingSeries[]> {
     const { data, error } = await this.client
       .from("reading_series")
@@ -181,9 +208,8 @@ export class SupabaseReadingsRepository implements ReadingsRepository {
   }
 
   async createSeries(input: ReadingSeriesInput): Promise<ReadingSeries> {
-    const tpl = findSeedTemplate(input.templateId ?? input.templateSlug);
-    const templateId =
-      input.templateId && UUID_RE.test(input.templateId) ? input.templateId : null;
+    const tpl = await this.resolveTemplate(input.templateId, input.templateSlug);
+    const templateId = tpl && UUID_RE.test(tpl.id) ? tpl.id : null;
 
     const { data, error } = await this.client
       .from("reading_series")
