@@ -34,6 +34,7 @@ import { journalGaps } from "@/lib/brokerReconcile";
 import { toggleHoldingStars } from "@/lib/brokerStars";
 import { JournalGaps } from "@/components/brokers/JournalGaps";
 import { BrokerSidebar } from "@/components/brokers/BrokerSidebar";
+import { PortfolioCorrelationButton } from "@/components/brokers/PortfolioCorrelationModal";
 import { AttentionBar, FiltersSheet, SortSheet } from "@/components/brokers/BrokerSheets";
 import {
   AccountRow,
@@ -372,6 +373,16 @@ export function BrokerScreen({
       h.kind === "structure" &&
       ((!h.match && h.structure.strategy != null) || needsAttention(h.structure))
   ).length;
+  const exposures = useMemo(() => {
+    const byTicker = new Map<string, number>();
+    for (const h of holdings) {
+      if (h.kind === "stock" && h.cash) continue;
+      const sym = h.ticker.toUpperCase();
+      byTicker.set(sym, (byTicker.get(sym) ?? 0) + h.value);
+    }
+    return [...byTicker.entries()].map(([ticker, netValue]) => ({ ticker, netValue }));
+  }, [holdings]);
+
   const showAccount = selected.length > 1;
   const listed = group === "ticker" ? tickerGroups.length : group === "account" ? accountGroups.length : expiryGroups.length;
   const sortLabel = BROKER_SORTS.find((option) => option.id === sortMode)?.label ?? "Attention first";
@@ -710,15 +721,18 @@ export function BrokerScreen({
               </div>
             )}
 
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setSheet("sort")}
-                className="-ml-1 flex min-h-[44px] items-center gap-1.5 bg-transparent px-1 text-[12px] font-semibold text-otto-text-dim"
-              >
-                <ArrowUpDown size={14} />
-                Sort: {sortLabel}
-              </button>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSheet("sort")}
+                  className="-ml-1 flex min-h-[44px] items-center gap-1.5 bg-transparent px-1 text-[12px] font-semibold text-otto-text-dim"
+                >
+                  <ArrowUpDown size={14} />
+                  Sort: {sortLabel}
+                </button>
+                <PortfolioCorrelationButton exposures={exposures} />
+              </div>
               <div className="inline-flex shrink-0 rounded-full border border-otto-divider p-0.5">
                 {VALUE_MODES.map((mode) => (
                   <button

@@ -7,6 +7,7 @@ import { useTrades } from "@/hooks/useTrades";
 import { useWatchGroups } from "@/hooks/useWatchGroups";
 import { TickerResearch } from "@/components/ticker/TickerResearch";
 import { WatchGroupSummary } from "@/components/groups/WatchGroupSummary";
+import { WatchlistScannerButton } from "@/components/groups/WatchlistScannerModal";
 import { fmtDate, fmtMoney, tickerAvatarColor, todayISO } from "@/lib/pnl";
 import { useEnsureGroupEarnings } from "@/hooks/useEnsureGroupEarnings";
 import type { TickerDetails } from "@/types/tickerDetails";
@@ -46,7 +47,10 @@ export function WatchGroupView({ group }: { group: WatchGroup }) {
             {group.trackers.length} ticker{group.trackers.length === 1 ? "" : "s"} · tap for details
           </div>
         </div>
-        <WatchGroupSummary group={group} quotes={quotes} readonly={readonly} />
+        <div className="flex items-center gap-2">
+          <WatchlistScannerButton group={group} />
+          <WatchGroupSummary group={group} quotes={quotes} readonly={readonly} />
+        </div>
       </div>
 
       {group.trackers.length === 0 && (

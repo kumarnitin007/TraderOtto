@@ -2,24 +2,34 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Activity, Maximize2, X } from "lucide-react";
-import { apiUrl } from "@/lib/apiUrl";
+import { TradingViewChart } from "@/components/ticker/TradingViewChart";
+import { useTrades } from "@/hooks/useTrades";
+import { fmtMoney, tradePnl } from "@/lib/pnl";
 import {
+  buildBenchmarkComparison,
+  buildDrawdownRhythm,
   buildDteEnvelopes,
   buildEarningsCycles,
+  buildMonthlySeasonality,
+  buildOvernightVsIntraday,
   buildVolatilityRegime,
-  type DailyBar,
+  type BenchmarkComparison,
   type EarningsCycle,
-  type HistoricalEarning,
 } from "@/lib/stockBehavior";
+import {
+  fetchStockBehavior,
+  peekStockBehavior,
+  type BehaviorPayload,
+} from "@/lib/stockBehaviorClient";
 
-type BehaviorPayload = {
-  symbol: string;
-  bars: DailyBar[];
-  earnings: HistoricalEarning[];
-  source: "yahoo" | "alpaca" | "unavailable";
-};
+type StudioTab = "chart" | "earnings" | "risk" | "seasonality";
 
-const sessionCache = new Map<string, BehaviorPayload>();
+const TABS: { id: StudioTab; label: string }[] = [
+  { id: "chart", label: "Chart (TradingView)" },
+  { id: "earnings", label: "Earnings Cycles" },
+  { id: "risk", label: "DTE, Drawdowns & SPY" },
+  { id: "seasonality", label: "Seasonality & Gaps" },
+];
 
 const CYCLE_PALETTE = [
   "#6366f1",
@@ -65,10 +75,10 @@ export function StockBehaviorLauncher({
             </span>
             <span className="min-w-0">
               <span className="block truncate text-[14px] font-extrabold text-otto-text">
-                Earnings cycles &amp; DTE behavior
+                Pro Chart, Earnings Cycles &amp; SPY Analysis
               </span>
               <span className="block truncate text-[12px] text-otto-text-dim">
-                Overlap past earnings cycles, 7–45d move envelopes &amp; volatility regime
+                TradingView chart, earnings overlay, 7–45d envelopes, drawdowns &amp; seasonality
               </span>
             </span>
           </span>
@@ -93,15 +103,20 @@ export function StockBehaviorLauncher({
 export function StockBehaviorModal({
   symbol,
   spotPrice,
+  initialTab = "chart",
   onClose,
 }: {
   symbol: string;
   spotPrice: number | null;
+  initialTab?: StudioTab;
   onClose: () => void;
 }) {
   const upper = symbol.toUpperCase();
-  const [data, setData] = useState<BehaviorPayload | null>(() => sessionCache.get(upper) ?? null);
-  const [loading, setLoading] = useState(!sessionCache.has(upper));
+  const { trades } = useTrades();
+  const [tab, setTab] = useState<StudioTab>(initialTab);
+  const [data, setData] = useState<BehaviorPayload | null>(() => peekStockBehavior(upper));
+  const [spyData, setSpyData] = useState<BehaviorPayload | null>(() => peekStockBehavior("SPY"));
+  const [loading, setLoading] = useState(!peekStockBehavior(upper));
   const [error, setError] = useState("");
   const [hiddenCycles, setHiddenCycles] = useState<Set<string>>(() => new Set());
   const [hoveredCycle, setHoveredCycle] = useState<string | null>(null);
@@ -115,38 +130,67 @@ export function StockBehaviorModal({
   }, [onClose]);
 
   useEffect(() => {
-    if (sessionCache.has(upper)) return;
     let cancelled = false;
-    setLoading(true);
-    setError("");
-    fetch(apiUrl(`/api/ticker/${encodeURIComponent(upper)}?behavior=1`), { cache: "no-store" })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Request failed (${res.status})`);
-        return (await res.json()) as BehaviorPayload;
-      })
-      .then((payload) => {
-        if (cancelled) return;
-        sessionCache.set(upper, payload);
-        setData(payload);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Could not load stock behavior data.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const cached = peekStockBehavior(upper);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+      setError("");
+      fetchStockBehavior(upper)
+        .then((payload) => {
+          if (!cancelled) setData(payload);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : "Could not load stock behavior data.");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }
+
+    if (upper !== "SPY" && !peekStockBehavior("SPY")) {
+      fetchStockBehavior("SPY")
+        .then((spy) => {
+          if (!cancelled) setSpyData(spy);
+        })
+        .catch(() => undefined);
+    } else if (upper === "SPY" && cached) {
+      setSpyData(cached);
+    }
+
     return () => {
       cancelled = true;
     };
   }, [upper]);
 
+  const tickerTrades = useMemo(
+    () =>
+      trades
+        .filter((t) => t.ticker.toUpperCase() === upper)
+        .sort((a, b) => b.openDate.localeCompare(a.openDate)),
+    [trades, upper]
+  );
+
   const cyclesAnalysis = useMemo(
     () => (data ? buildEarningsCycles(data.bars, data.earnings, 8) : null),
     [data]
   );
-  const envelopes = useMemo(() => (data ? buildDteEnvelopes(data.bars) : []), [data]);
-  const vol = useMemo(() => (data ? buildVolatilityRegime(data.bars) : null), [data]);
+  const envelopes = useMemo(() => (data ? buildDteEnvelopes(data.bars.slice(-504)) : []), [data]);
+  const vol = useMemo(() => (data ? buildVolatilityRegime(data.bars.slice(-504)) : null), [data]);
+  const drawdown = useMemo(() => (data ? buildDrawdownRhythm(data.bars, 504) : null), [data]);
+  const seasonality = useMemo(() => (data ? buildMonthlySeasonality(data.bars) : []), [data]);
+  const overnight = useMemo(() => (data ? buildOvernightVsIntraday(data.bars, 252) : null), [data]);
+  const spyComparison = useMemo(
+    () =>
+      data && spyData && upper !== "SPY"
+        ? buildBenchmarkComparison(data.bars, spyData.bars, 252, "SPY")
+        : null,
+    [data, spyData, upper]
+  );
 
   const latestClose = data?.bars.at(-1)?.close ?? spotPrice;
 
@@ -164,52 +208,76 @@ export function StockBehaviorModal({
       className="fixed inset-0 z-50 overflow-y-auto bg-otto-bg text-otto-text"
       role="dialog"
       aria-modal="true"
-      aria-label={`${upper} stock behavior analysis`}
+      aria-label={`${upper} stock behavior studio`}
     >
-      {/* Sticky top bar */}
-      <div className="sticky top-0 z-10 border-b border-otto-divider bg-otto-bg/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 px-4 py-3.5 desk:px-8">
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="text-[22px] font-extrabold tracking-[-0.4px]">{upper}</h1>
-            {latestClose != null && (
-              <span className="text-[16px] font-bold text-otto-text-dim">
-                {fmtPrice(latestClose)}
-              </span>
-            )}
-            {vol && vol.regime !== "Unavailable" && (
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                  vol.regime === "Elevated"
-                    ? "bg-otto-amber-soft text-otto-amber"
-                    : vol.regime === "Compressed"
-                      ? "bg-otto-green-soft text-otto-green"
-                      : "bg-otto-surface text-otto-text-dim"
+      {/* Sticky Top Header + Studio Tabs */}
+      <div className="sticky top-0 z-20 border-b border-otto-divider bg-otto-bg/95 backdrop-blur">
+        <div className="mx-auto max-w-[1280px] px-4 pt-3 desk:px-8">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h1 className="text-[22px] font-extrabold tracking-[-0.4px]">{upper}</h1>
+              {latestClose != null && (
+                <span className="text-[16px] font-bold text-otto-text-dim">
+                  {fmtPrice(latestClose)}
+                </span>
+              )}
+              {vol && vol.regime !== "Unavailable" && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    vol.regime === "Elevated"
+                      ? "bg-otto-amber-soft text-otto-amber"
+                      : vol.regime === "Compressed"
+                        ? "bg-otto-green-soft text-otto-green"
+                        : "bg-otto-surface text-otto-text-dim"
+                  }`}
+                >
+                  {vol.regime} vol · HV20 {vol.hv20?.toFixed(0)}%
+                </span>
+              )}
+              {spyComparison?.beta != null && (
+                <span className="hidden rounded-full bg-otto-surface px-2.5 py-0.5 text-[11px] font-bold text-otto-text-dim desk:inline">
+                  β vs SPY {spyComparison.beta.toFixed(2)}
+                </span>
+              )}
+              {data?.source && data.source !== "unavailable" && (
+                <span className="hidden rounded-full bg-otto-surface px-2.5 py-0.5 text-[11px] font-semibold text-otto-text-faint desk:inline">
+                  {data.source === "yahoo" ? "Yahoo Finance · 5Y" : "Alpaca · 2Y"}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close analysis"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-otto-surface text-otto-text-dim hover:text-otto-text"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="mt-2.5 flex gap-1 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-bold transition-colors ${
+                  tab === t.id
+                    ? "bg-otto-text text-otto-bg"
+                    : "bg-otto-surface text-otto-text-dim hover:text-otto-text"
                 }`}
               >
-                {vol.regime} vol · HV20 {vol.hv20?.toFixed(0)}%
-              </span>
-            )}
-            {data?.source && data.source !== "unavailable" && (
-              <span className="hidden rounded-full bg-otto-surface px-2.5 py-0.5 text-[11px] font-semibold text-otto-text-faint desk:inline">
-                {data.source === "yahoo" ? "Yahoo Finance · 2Y" : "Alpaca · 2Y"}
-              </span>
-            )}
+                {t.label}
+              </button>
+            ))}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close analysis"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-otto-surface text-otto-text-dim hover:text-otto-text"
-          >
-            <X size={18} />
-          </button>
         </div>
       </div>
 
-      <div className="mx-auto max-w-[1200px] px-4 py-6 desk:px-8">
+      <div className="mx-auto max-w-[1280px] px-4 py-5 desk:px-8">
         {loading ? (
           <div className="rounded-2xl bg-otto-surface px-6 py-16 text-center text-sm text-otto-text-dim">
-            Loading 2 years of daily price history and earnings dates for {upper}…
+            Loading 5 years of daily price history, SPY benchmark, and earnings dates for {upper}…
           </div>
         ) : error ? (
           <div className="rounded-2xl border border-otto-red/30 bg-otto-red-soft px-5 py-4 text-sm text-otto-red">
@@ -219,9 +287,88 @@ export function StockBehaviorModal({
           <div className="rounded-2xl bg-otto-surface px-6 py-12 text-center text-sm text-otto-text-dim">
             No historical price data available for {upper}.
           </div>
-        ) : (
-          <div className="space-y-6">
-            {/* 4 KPI Summary Cards */}
+        ) : tab === "chart" ? (
+          <div className="space-y-5">
+            <TradingViewChart
+              symbol={upper}
+              bars={data.bars}
+              spyBars={spyData?.bars}
+              trades={tickerTrades}
+            />
+
+            {/* Your Journal Trades on this ticker */}
+            <section className="rounded-2xl bg-otto-surface p-4 desk:p-5">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[15px] font-extrabold">Your journal trades on {upper}</h2>
+                  <p className="text-[12px] text-otto-text-dim">
+                    Green/red pins on the chart above mark your entries. Open short strikes appear as amber lines.
+                  </p>
+                </div>
+                <span className="rounded-full bg-otto-bg px-3 py-1 text-[11.5px] font-bold text-otto-text-dim">
+                  {tickerTrades.length} trade{tickerTrades.length === 1 ? "" : "s"}
+                </span>
+              </div>
+              {tickerTrades.length === 0 ? (
+                <p className="text-[13px] text-otto-text-dim">No journal trades logged for {upper} yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-left text-[12.5px]">
+                    <thead>
+                      <tr className="border-b border-otto-divider text-[10.5px] font-semibold uppercase tracking-[0.06em] text-otto-text-faint">
+                        <th className="pb-2 pr-3">Open</th>
+                        <th className="pb-2 pr-3">Strategy</th>
+                        <th className="pb-2 pr-3">Strikes / Expiry</th>
+                        <th className="pb-2 pr-3 text-right">Qty</th>
+                        <th className="pb-2 pr-3">Status</th>
+                        <th className="pb-2 text-right">Realized P&amp;L</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tickerTrades.slice(0, 15).map((t) => {
+                        const pnl = t.status === "closed" ? tradePnl(t) : null;
+                        return (
+                          <tr key={t.id} className="border-b border-otto-divider/60 last:border-b-0">
+                            <td className="py-2 pr-3 font-semibold">{t.openDate}</td>
+                            <td className="py-2 pr-3 font-bold">{t.strategy}</td>
+                            <td className="py-2 pr-3 text-otto-text-dim">
+                              {t.shortStrike ?? "—"}
+                              {t.longStrike ? `/${t.longStrike}` : ""} · exp {t.expiry}
+                            </td>
+                            <td className="py-2 pr-3 text-right">{t.contracts}</td>
+                            <td className="py-2 pr-3">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                                  t.status === "open"
+                                    ? "bg-otto-amber-soft text-otto-amber"
+                                    : "bg-otto-bg text-otto-text-dim"
+                                }`}
+                              >
+                                {t.status}
+                              </span>
+                            </td>
+                            <td
+                              className={`py-2 text-right font-bold ${
+                                pnl == null
+                                  ? "text-otto-text-faint"
+                                  : pnl >= 0
+                                    ? "text-otto-green"
+                                    : "text-otto-red"
+                              }`}
+                            >
+                              {pnl == null ? "—" : fmtMoney(pnl)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        ) : tab === "earnings" ? (
+          <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3 desk:grid-cols-4">
               <KpiCard
                 label="Avg earnings gap"
@@ -266,7 +413,6 @@ export function StockBehaviorModal({
               />
             </div>
 
-            {/* Section 1: Earnings-to-Earnings Cycle Overlay */}
             <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
               <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -274,8 +420,8 @@ export function StockBehaviorModal({
                     Earnings-to-earnings price overlay
                   </h2>
                   <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
-                    Every cycle normalized to 0% at the pre-earnings close (Day 0). Compare the
-                    current cycle against past quarters and the median path.
+                    Every cycle normalized to 0% at pre-earnings close (Day 0). Compare the current
+                    cycle against past quarters and the median path.
                   </p>
                 </div>
                 {cyclesAnalysis && cyclesAnalysis.cycles.length > 0 && (
@@ -296,10 +442,7 @@ export function StockBehaviorModal({
                             hidden ? "bg-otto-bg/50 text-otto-text-faint opacity-50" : "bg-otto-bg text-otto-text"
                           }`}
                         >
-                          <span
-                            className="h-2 w-2 rounded-full"
-                            style={{ background: color }}
-                          />
+                          <span className="h-2 w-2 rounded-full" style={{ background: color }} />
                           {cycle.isCurrent ? `${cycle.label} (Current)` : cycle.label}
                         </button>
                       );
@@ -317,91 +460,11 @@ export function StockBehaviorModal({
                 />
               ) : (
                 <p className="py-10 text-center text-sm text-otto-text-dim">
-                  Not enough historical earnings dates were returned for {upper} to build an overlay.
+                  Not enough historical earnings dates were returned for {upper}.
                 </p>
               )}
             </section>
 
-            {/* Section 2: Rolling DTE Move Envelope (7d / 14d / 30d / 45d) */}
-            {envelopes.length > 0 && (
-              <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
-                <div className="mb-4">
-                  <h2 className="text-[16px] font-extrabold tracking-[-0.2px]">
-                    Rolling DTE move envelope (last 2 years)
-                  </h2>
-                  <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
-                    Historical 80% and 90% return bands across every rolling 7d, 14d, 30d, and 45d
-                    window — useful for framing short put and short call strikes.
-                  </p>
-                </div>
-
-                <div className="grid gap-3 desk:grid-cols-2">
-                  {envelopes.map((env) => {
-                    const maxAbs = Math.max(
-                      Math.abs(env.p10Pct),
-                      Math.abs(env.p90Pct),
-                      5
-                    );
-                    const toPctPos = (v: number) => 50 + (v / (maxAbs * 1.15)) * 48;
-                    return (
-                      <div
-                        key={env.calendarDays}
-                        className="rounded-2xl bg-otto-bg px-4 py-3.5"
-                      >
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-[15px] font-extrabold">
-                            {env.calendarDays} DTE
-                            <span className="ml-1.5 text-[11.5px] font-semibold text-otto-text-faint">
-                              ({env.tradingDays} trading days · {env.sampleCount} windows)
-                            </span>
-                          </span>
-                          <span className="text-[12px] font-bold text-otto-text-dim">
-                            Median {fmtSignedPct(env.medianPct)}
-                          </span>
-                        </div>
-
-                        {/* Horizontal range bar */}
-                        <div className="relative mt-3 h-7">
-                          <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-otto-divider" />
-                          {/* 90% band (p10..p90) */}
-                          <div
-                            className="absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-otto-green/25"
-                            style={{
-                              left: `${Math.max(0, toPctPos(env.p10Pct))}%`,
-                              width: `${Math.max(2, toPctPos(env.p90Pct) - toPctPos(env.p10Pct))}%`,
-                            }}
-                          />
-                          {/* 80% band (p20..p80) */}
-                          <div
-                            className="absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-otto-green/60"
-                            style={{
-                              left: `${Math.max(0, toPctPos(env.p20Pct))}%`,
-                              width: `${Math.max(2, toPctPos(env.p80Pct) - toPctPos(env.p20Pct))}%`,
-                            }}
-                          />
-                          {/* Zero line */}
-                          <div className="absolute inset-y-0 left-1/2 w-px bg-otto-text-faint" />
-                        </div>
-
-                        <div className="mt-1 flex items-center justify-between text-[11.5px] font-semibold">
-                          <span className="text-otto-red">
-                            10th: {fmtSignedPct(env.p10Pct)} ({fmtPrice(env.put90Level)})
-                          </span>
-                          <span className="text-otto-green">
-                            90th: {fmtSignedPct(env.p90Pct)} ({fmtPrice(env.call90Level)})
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-[11px] text-otto-text-faint">
-                          90% worst intra-window dip: {fmtSignedPct(env.p90MaxDropPct)}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Section 3: Earnings Cycles Breakdown Table */}
             {cyclesAnalysis && cyclesAnalysis.cycles.length > 0 && (
               <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
                 <h2 className="mb-3 text-[16px] font-extrabold tracking-[-0.2px]">
@@ -421,10 +484,7 @@ export function StockBehaviorModal({
                     </thead>
                     <tbody>
                       {[...cyclesAnalysis.cycles].reverse().map((c) => (
-                        <tr
-                          key={c.id}
-                          className="border-b border-otto-divider/60 last:border-b-0"
-                        >
+                        <tr key={c.id} className="border-b border-otto-divider/60 last:border-b-0">
                           <td className="py-2.5 pr-3 font-bold">
                             {c.label}
                             {c.isCurrent && (
@@ -472,9 +532,366 @@ export function StockBehaviorModal({
               </section>
             )}
           </div>
+        ) : tab === "risk" ? (
+          <div className="space-y-5">
+            {/* SPY Relative Strength & Beta */}
+            {spyComparison && spyComparison.points.length > 0 && (
+              <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-[16px] font-extrabold tracking-[-0.2px]">
+                      {upper} vs SPY · 1-year relative performance
+                    </h2>
+                    <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
+                      Normalized return comparison, beta sensitivity, and daily return correlation.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[12px] font-bold">
+                    <span className="rounded-full bg-otto-bg px-3 py-1">
+                      {upper}:{" "}
+                      <span className={(spyComparison.tickerReturnPct ?? 0) >= 0 ? "text-otto-green" : "text-otto-red"}>
+                        {fmtSignedPct(spyComparison.tickerReturnPct)}
+                      </span>
+                    </span>
+                    <span className="rounded-full bg-otto-bg px-3 py-1">
+                      SPY:{" "}
+                      <span className="text-[#60a5fa]">{fmtSignedPct(spyComparison.benchReturnPct)}</span>
+                    </span>
+                    <span className="rounded-full bg-otto-bg px-3 py-1">
+                      Alpha: {fmtSignedPct(spyComparison.alphaPct)}
+                    </span>
+                    {spyComparison.beta != null && (
+                      <span className="rounded-full bg-otto-bg px-3 py-1">
+                        Beta: {spyComparison.beta.toFixed(2)}
+                      </span>
+                    )}
+                    {spyComparison.correlation != null && (
+                      <span className="rounded-full bg-otto-bg px-3 py-1">
+                        Corr: {spyComparison.correlation.toFixed(2)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <SpyComparisonChart symbol={upper} comparison={spyComparison} />
+              </section>
+            )}
+
+            {/* Drawdown & Recovery Rhythm */}
+            {drawdown && (
+              <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
+                <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                  <div>
+                    <h2 className="text-[16px] font-extrabold tracking-[-0.2px]">
+                      Drawdown &amp; recovery rhythm (last 2 years)
+                    </h2>
+                    <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
+                      How often {upper} dips 5%+, 10%+, or 15%+ from peak, and how many trading days it usually takes to recover.
+                    </p>
+                  </div>
+                  {drawdown.currentFrom52wHighPct != null && (
+                    <span className="rounded-full bg-otto-bg px-3 py-1 text-[12px] font-bold">
+                      From 52w high:{" "}
+                      <span className={drawdown.currentFrom52wHighPct <= -10 ? "text-otto-red" : "text-otto-text"}>
+                        {fmtSignedPct(drawdown.currentFrom52wHighPct)}
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  {drawdown.buckets.map((b) => (
+                    <div key={b.thresholdPct} className="rounded-2xl bg-otto-bg px-4 py-3">
+                      <p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-otto-text-faint">
+                        {b.thresholdPct}%+ pullbacks
+                      </p>
+                      <p className="mt-1 text-[22px] font-extrabold">{b.count}</p>
+                      <p className="mt-0.5 text-[12px] text-otto-text-dim">
+                        {b.medianRecoveryDays != null
+                          ? `Median recovery: ${Math.round(b.medianRecoveryDays)} trading days`
+                          : b.count > 0
+                            ? "Recovery in progress"
+                            : "None in last 2 years"}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {drawdown.episodes.length > 0 && (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full min-w-[500px] text-left text-[12.5px]">
+                      <thead>
+                        <tr className="border-b border-otto-divider text-[10.5px] font-semibold uppercase tracking-[0.06em] text-otto-text-faint">
+                          <th className="pb-2 pr-3">Peak date</th>
+                          <th className="pb-2 pr-3">Trough date</th>
+                          <th className="pb-2 pr-3 text-right">Max depth</th>
+                          <th className="pb-2 pr-3 text-right">Days to trough</th>
+                          <th className="pb-2 text-right">Recovery</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {drawdown.episodes.slice(0, 8).map((ep) => (
+                          <tr key={ep.peakDate} className="border-b border-otto-divider/60 last:border-b-0">
+                            <td className="py-2 pr-3 font-semibold">{ep.peakDate}</td>
+                            <td className="py-2 pr-3 text-otto-text-dim">{ep.troughDate}</td>
+                            <td className="py-2 pr-3 text-right font-bold text-otto-red">
+                              {fmtSignedPct(ep.depthPct)}
+                            </td>
+                            <td className="py-2 pr-3 text-right text-otto-text-dim">{ep.daysToTrough}d</td>
+                            <td className="py-2 text-right font-semibold">
+                              {ep.daysToRecover != null ? (
+                                `${ep.daysToRecover}d (${ep.recoveryDate})`
+                              ) : (
+                                <span className="text-otto-amber">Ongoing</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Rolling DTE Envelopes */}
+            {envelopes.length > 0 && (
+              <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
+                <div className="mb-4">
+                  <h2 className="text-[16px] font-extrabold tracking-[-0.2px]">
+                    Rolling DTE move envelope (last 2 years)
+                  </h2>
+                  <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
+                    Historical 80% and 90% return bands across rolling 7d, 14d, 30d, and 45d windows — useful for framing short strikes.
+                  </p>
+                </div>
+
+                <div className="grid gap-3 desk:grid-cols-2">
+                  {envelopes.map((env) => {
+                    const maxAbs = Math.max(Math.abs(env.p10Pct), Math.abs(env.p90Pct), 5);
+                    const toPctPos = (v: number) => 50 + (v / (maxAbs * 1.15)) * 48;
+                    return (
+                      <div key={env.calendarDays} className="rounded-2xl bg-otto-bg px-4 py-3.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[15px] font-extrabold">
+                            {env.calendarDays} DTE
+                            <span className="ml-1.5 text-[11.5px] font-semibold text-otto-text-faint">
+                              ({env.tradingDays} trading days · {env.sampleCount} windows)
+                            </span>
+                          </span>
+                          <span className="text-[12px] font-bold text-otto-text-dim">
+                            Median {fmtSignedPct(env.medianPct)}
+                          </span>
+                        </div>
+                        <div className="relative mt-3 h-7">
+                          <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-otto-divider" />
+                          <div
+                            className="absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-otto-green/25"
+                            style={{
+                              left: `${Math.max(0, toPctPos(env.p10Pct))}%`,
+                              width: `${Math.max(2, toPctPos(env.p90Pct) - toPctPos(env.p10Pct))}%`,
+                            }}
+                          />
+                          <div
+                            className="absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-otto-green/60"
+                            style={{
+                              left: `${Math.max(0, toPctPos(env.p20Pct))}%`,
+                              width: `${Math.max(2, toPctPos(env.p80Pct) - toPctPos(env.p20Pct))}%`,
+                            }}
+                          />
+                          <div className="absolute inset-y-0 left-1/2 w-px bg-otto-text-faint" />
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[11.5px] font-semibold">
+                          <span className="text-otto-red">
+                            10th: {fmtSignedPct(env.p10Pct)} ({fmtPrice(env.put90Level)})
+                          </span>
+                          <span className="text-otto-green">
+                            90th: {fmtSignedPct(env.p90Pct)} ({fmtPrice(env.call90Level)})
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-otto-text-faint">
+                          90% worst intra-window dip: {fmtSignedPct(env.p90MaxDropPct)}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+          </div>
+        ) : (
+          /* Seasonality & Overnight vs Intraday */
+          <div className="space-y-5">
+            <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
+              <div className="mb-4">
+                <h2 className="text-[16px] font-extrabold tracking-[-0.2px]">
+                  Monthly seasonality (up to 5 years)
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
+                  Average monthly return and percentage of positive years for each calendar month.
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 desk:grid-cols-6">
+                {seasonality.map((m) => {
+                  const pos = (m.avgReturnPct ?? 0) >= 0;
+                  const barPct = Math.min(100, Math.abs(m.avgReturnPct ?? 0) * 10);
+                  return (
+                    <div key={m.month} className="rounded-2xl bg-otto-bg p-3">
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-[13px] font-extrabold">{m.label}</span>
+                        <span className="text-[10.5px] font-semibold text-otto-text-faint">
+                          {m.winRatePct != null ? `${m.winRatePct}% win` : "—"}
+                        </span>
+                      </div>
+                      <p
+                        className={`mt-1.5 text-[18px] font-extrabold ${
+                          m.avgReturnPct == null
+                            ? "text-otto-text-dim"
+                            : pos
+                              ? "text-otto-green"
+                              : "text-otto-red"
+                        }`}
+                      >
+                        {fmtSignedPct(m.avgReturnPct)}
+                      </p>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-otto-divider">
+                        <span
+                          className={`block h-full rounded-full ${pos ? "bg-otto-green" : "bg-otto-red"}`}
+                          style={{ width: `${barPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {overnight && overnight.sampleDays > 0 && (
+              <section className="rounded-2xl bg-otto-surface p-4 desk:p-6">
+                <div className="mb-4">
+                  <h2 className="text-[16px] font-extrabold tracking-[-0.2px]">
+                    Overnight gap vs. intraday move (last 1 year)
+                  </h2>
+                  <p className="mt-0.5 text-[12.5px] text-otto-text-dim">
+                    Shows whether {upper} tends to jump overnight (gap risk for short options) or
+                    move smoothly during regular market hours.
+                  </p>
+                </div>
+                <div className="grid gap-3 desk:grid-cols-3">
+                  <KpiCard
+                    label="Avg overnight gap"
+                    value={
+                      overnight.avgAbsOvernightPct != null
+                        ? `±${overnight.avgAbsOvernightPct.toFixed(2)}%`
+                        : "—"
+                    }
+                    hint={`1Y cumulative overnight: ${fmtSignedPct(overnight.cumOvernightPct)}`}
+                  />
+                  <KpiCard
+                    label="Avg intraday move"
+                    value={
+                      overnight.avgAbsIntradayPct != null
+                        ? `±${overnight.avgAbsIntradayPct.toFixed(2)}%`
+                        : "—"
+                    }
+                    hint={`1Y cumulative intraday: ${fmtSignedPct(overnight.cumIntradayPct)}`}
+                  />
+                  <KpiCard
+                    label="Overnight volatility share"
+                    value={
+                      overnight.overnightVolSharePct != null
+                        ? `${overnight.overnightVolSharePct}%`
+                        : "—"
+                    }
+                    hint={
+                      overnight.overnightVolSharePct != null && overnight.overnightVolSharePct >= 45
+                        ? "High overnight gap share — watch short-DTE gap risk"
+                        : "Mostly moves during regular market hours"
+                    }
+                  />
+                </div>
+              </section>
+            )}
+          </div>
         )}
       </div>
     </div>
+  );
+}
+
+function SpyComparisonChart({
+  symbol,
+  comparison,
+}: {
+  symbol: string;
+  comparison: BenchmarkComparison;
+}) {
+  const width = 960;
+  const height = 240;
+  const padL = 52;
+  const padR = 24;
+  const padT = 16;
+  const padB = 30;
+  const pts = comparison.points;
+  const vals = pts.flatMap((p) => [p.tickerPct, p.benchPct]);
+  const rawMin = Math.min(0, ...vals);
+  const rawMax = Math.max(0, ...vals);
+  const pad = Math.max((rawMax - rawMin) * 0.1, 2);
+  const minY = rawMin - pad;
+  const maxY = rawMax + pad;
+  const spanY = Math.max(maxY - minY, 1);
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
+  const x = (i: number) => padL + (i / Math.max(1, pts.length - 1)) * innerW;
+  const y = (v: number) => padT + ((maxY - v) / spanY) * innerH;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((r) => maxY - r * spanY);
+
+  const tickerPath = pts
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${x(i).toFixed(1)} ${y(p.tickerPct).toFixed(1)}`)
+    .join(" ");
+  const spyPath = pts
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${x(i).toFixed(1)} ${y(p.benchPct).toFixed(1)}`)
+    .join(" ");
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-[220px] w-full desk:h-[250px]">
+      {ticks.map((t, i) => (
+        <g key={i}>
+          <line
+            x1={padL}
+            x2={width - padR}
+            y1={y(t)}
+            y2={y(t)}
+            stroke="currentColor"
+            className="text-otto-divider"
+            strokeDasharray="3 4"
+          />
+          <text
+            x={padL - 8}
+            y={y(t) + 4}
+            textAnchor="end"
+            className="fill-otto-text-faint text-[11px] font-semibold"
+          >
+            {t > 0 ? `+${t.toFixed(0)}%` : `${t.toFixed(0)}%`}
+          </text>
+        </g>
+      ))}
+      <line
+        x1={padL}
+        x2={width - padR}
+        y1={y(0)}
+        y2={y(0)}
+        stroke="currentColor"
+        className="text-otto-text-faint"
+      />
+      <path d={spyPath} fill="none" stroke="#60a5fa" strokeWidth={2} strokeDasharray="5 3" />
+      <path d={tickerPath} fill="none" stroke="rgb(var(--otto-green))" strokeWidth={2.5} />
+      <text x={padL + 8} y={padT + 14} className="fill-otto-green text-[11px] font-bold">
+        {symbol}
+      </text>
+      <text x={padL + 64} y={padT + 14} fill="#60a5fa" className="text-[11px] font-bold">
+        SPY
+      </text>
+    </svg>
   );
 }
 
@@ -497,14 +914,8 @@ function EarningsOverlayChart({
   const padB = 34;
 
   const visibleCycles = cycles.filter((c) => !hiddenCycles.has(c.id));
-  const allPoints = [
-    ...visibleCycles.flatMap((c) => c.points),
-    ...medianPath,
-  ];
-  const maxDay = Math.max(
-    10,
-    ...allPoints.map((p) => p.day)
-  );
+  const allPoints = [...visibleCycles.flatMap((c) => c.points), ...medianPath];
+  const maxDay = Math.max(10, ...allPoints.map((p) => p.day));
   const pctValues = allPoints.map((p) => p.pct);
   const rawMin = Math.min(-5, ...pctValues);
   const rawMax = Math.max(5, ...pctValues);
@@ -529,7 +940,6 @@ function EarningsOverlayChart({
   return (
     <div>
       <svg viewBox={`0 0 ${width} ${height}`} className="h-[260px] w-full desk:h-[320px]">
-        {/* Horizontal grid lines */}
         {yTicks.map((tick, idx) => (
           <g key={idx}>
             <line
@@ -553,7 +963,6 @@ function EarningsOverlayChart({
           </g>
         ))}
 
-        {/* Zero baseline */}
         <line
           x1={padL}
           x2={width - padR}
@@ -564,7 +973,6 @@ function EarningsOverlayChart({
           strokeWidth={1.25}
         />
 
-        {/* X axis ticks */}
         {xTicks.map((day) => (
           <text
             key={day}
@@ -577,7 +985,6 @@ function EarningsOverlayChart({
           </text>
         ))}
 
-        {/* Past cycles */}
         {cycles.map((cycle, idx) => {
           if (cycle.isCurrent || hiddenCycles.has(cycle.id)) return null;
           const color = CYCLE_PALETTE[idx % CYCLE_PALETTE.length];
@@ -596,7 +1003,6 @@ function EarningsOverlayChart({
           );
         })}
 
-        {/* Median path */}
         {medianPath.length > 1 && (
           <path
             d={toPath(medianPath)}
@@ -609,7 +1015,6 @@ function EarningsOverlayChart({
           />
         )}
 
-        {/* Current active cycle */}
         {cycles
           .filter((c) => c.isCurrent && !hiddenCycles.has(c.id))
           .map((current) => {

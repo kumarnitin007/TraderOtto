@@ -51,7 +51,7 @@ async function dailyChart(symbol: string, creds: ReturnType<typeof alpaca>) {
 async function yahooBehavior(symbol: string) {
   try {
     const res = await fetch(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d&events=earn`,
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5y&interval=1d&events=earn`,
       { headers: { "User-Agent": "Mozilla/5.0" } },
     );
     if (!res.ok) return null;
@@ -64,16 +64,18 @@ async function yahooBehavior(symbol: string) {
     const highs: Array<number | null> = quote.high ?? [];
     const lows: Array<number | null> = quote.low ?? [];
     const closes: Array<number | null> = quote.close ?? [];
+    const volumes: Array<number | null> = quote.volume ?? [];
 
-    const bars: { t: string; open: number; high: number; low: number; close: number }[] = [];
+    const bars: { t: string; open: number; high: number; low: number; close: number; volume: number | null }[] = [];
     for (let i = 0; i < timestamps.length; i++) {
       const c = closes[i];
       if (typeof c !== "number" || !Number.isFinite(c) || c <= 0) continue;
       const o = typeof opens[i] === "number" && Number.isFinite(opens[i]) ? opens[i]! : c;
       const h = typeof highs[i] === "number" && Number.isFinite(highs[i]) ? highs[i]! : c;
       const l = typeof lows[i] === "number" && Number.isFinite(lows[i]) ? lows[i]! : c;
+      const v = typeof volumes[i] === "number" && Number.isFinite(volumes[i]) ? volumes[i]! : null;
       const t = new Date(timestamps[i] * 1000).toISOString().slice(0, 10);
-      bars.push({ t, open: o, high: h, low: l, close: c });
+      bars.push({ t, open: o, high: h, low: l, close: c, volume: v });
     }
 
     const earnEvents = result.events?.earnings ?? {};
@@ -116,6 +118,7 @@ async function alpacaHistoryBars(symbol: string, creds: ReturnType<typeof alpaca
     high: bar.h,
     low: bar.l,
     close: bar.c,
+    volume: typeof bar.v === "number" ? bar.v : null,
   }));
 }
 

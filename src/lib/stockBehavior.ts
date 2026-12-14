@@ -4,6 +4,7 @@ export type DailyBar = {
   high: number;
   low: number;
   close: number;
+  volume?: number | null;
 };
 
 export type HistoricalEarning = {
@@ -349,4 +350,496 @@ export function buildVolatilityRegime(rawBars: DailyBar[]): VolatilityRegime {
   else if (hv20Percentile >= 75) regime = "Elevated";
 
   return { hv20, hv60, hv20Percentile, regime };
+}
+
+// ---------------------------------------------------------------------------
+// Drawdown & Recovery Rhythm
+// ---------------------------------------------------------------------------
+
+export type DrawdownEpisode = {
+  peakDate: string;
+  troughDate: string;
+  recoveryDate: string | null;
+  depthPct: number; // negative, e.g. -12.4
+  daysToTrough: number;
+  daysToRecover: number | null; // trading days from peak to recovery
+};
+
+export type DrawdownBucketSummary = {
+  thresholdPct: number; // 5, 10, 15
+  count: number;
+  medianDepthPct: number | null;
+  medianRecoveryDays: number | null;
+};
+
+export type DrawdownRhythm = {
+  currentFrom52wHighPct: number | null;
+  high52w: number | null;
+  maxDrawdownPct: number | null;
+  episodes: DrawdownEpisode[];
+  buckets: DrawdownBucketSummary[];
+};
+
+export function buildDrawdownRhythm(rawBars: DailyBar[], lookbackBars = 504): DrawdownRhythm {
+  const sorted = [...rawBars].sort((a, b) => a.t.localeCompare(b.t));
+  const bars = sorted.slice(-lookbackBars);
+  if (bars.length < 10) {
+    return {
+      currentFrom52wHighPct: null,
+      high52w: null,
+      maxDrawdownPct: null,
+      episodes: [],
+      buckets: [5, 10, 15].map((t) => ({
+        thresholdPct: t,
+        count: 0,
+        medianDepthPct: null,
+        medianRecoveryDays: null,
+      })),
+    };
+  }
+
+  const lastYear = bars.slice(-252);
+  const high52w = Math.max(...lastYear.map((b) => b.high));
+  const latestClose = bars[bars.length - 1].close;
+  const currentFrom52wHighPct =
+    high52w > 0 ? ((latestClose - high52w) / high52w) * 100 : null;
+
+  const episodes: DrawdownEpisode[] = [];
+  let peakIdx = 0;
+  let peakPrice = bars[0].close;
+  let troughIdx = 0;
+  let troughPrice = bars[0].close;
+  let inDrawdown = false;
+
+  for (let i = 1; i < bars.length; i++) {
+    const close = bars[i].close;
+    if (close >= peakPrice) {
+      if (inDrawdown) {
+        const depthPct = ((troughPrice - peakPrice) / peakPrice) * 100;
+        if (depthPct <= -5) {
+          episodes.push({
+            peakDate: bars[peakIdx].t,
+            troughDate: bars[troughIdx].t,
+            recoveryDate: bars[i].t,
+            depthPct,
+            daysToTrough: troughIdx - peakIdx,
+            daysToRecover: i - peakIdx,
+          });
+        }
+        inDrawdown = false;
+      }
+      peakIdx = i;
+      peakPrice = close;
+      troughIdx = i;
+      troughPrice = close;
+    } else {
+      if (close < troughPrice) {
+        troughPrice = close;
+        troughIdx = i;
+      }
+      const dd = ((troughPrice - peakPrice) / peakPrice) * 100;
+      if (dd <= -5) inDrawdown = true;
+    }
+  }
+
+  if (inDrawdown) {
+    const depthPct = ((troughPrice - peakPrice) / peakPrice) * 100;
+    if (depthPct <= -5) {
+      episodes.push({
+        peakDate: bars[peakIdx].t,
+        troughDate: bars[troughIdx].t,
+        recoveryDate: null,
+        depthPct,
+        daysToTrough: troughIdx - peakIdx,
+        daysToRecover: null,
+      });
+    }
+  }
+
+  const maxDrawdownPct = episodes.length
+    ? Math.min(...episodes.map((e) => e.depthPct))
+    : currentFrom52wHighPct;
+
+  const buckets: DrawdownBucketSummary[] = [5, 10, 15].map((threshold) => {
+    const matched = episodes.filter((e) => e.depthPct <= -threshold);
+    const recovered = matched
+      .map((e) => e.daysToRecover)
+      .filter((v): v is number => v != null);
+    return {
+      thresholdPct: threshold,
+      count: matched.length,
+      medianDepthPct: median(matched.map((e) => e.depthPct)),
+      medianRecoveryDays: median(recovered),
+    };
+  });
+
+  return {
+    currentFrom52wHighPct,
+    high52w,
+    maxDrawdownPct,
+    episodes: episodes.sort((a, b) => b.peakDate.localeCompare(a.peakDate)),
+    buckets,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Monthly Seasonality & Overnight vs Intraday Split
+// ---------------------------------------------------------------------------
+
+export type MonthSeasonality = {
+  month: number; // 1..12
+  label: string;
+  avgReturnPct: number | null;
+  winRatePct: number | null;
+  samples: number;
+};
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function buildMonthlySeasonality(rawBars: DailyBar[]): MonthSeasonality[] {
+  const bars = [...rawBars].sort((a, b) => a.t.localeCompare(b.t));
+  // Group bars by YYYY-MM
+  const byMonth = new Map<string, DailyBar[]>();
+  for (const b of bars) {
+    const ym = b.t.slice(0, 7);
+    const list = byMonth.get(ym);
+    if (list) list.push(b);
+    else byMonth.set(ym, [b]);
+  }
+
+  const returnsByCalMonth: number[][] = Array.from({ length: 12 }, () => []);
+  const sortedKeys = [...byMonth.keys()].sort();
+  let prevClose: number | null = null;
+  for (const ym of sortedKeys) {
+    const group = byMonth.get(ym)!;
+    const firstOpen = prevClose ?? group[0].open;
+    const lastClose = group[group.length - 1].close;
+    prevClose = lastClose;
+    if (group.length < 5 || !firstOpen || firstOpen <= 0) continue;
+    const mIdx = Number(ym.slice(5, 7)) - 1;
+    if (mIdx >= 0 && mIdx < 12) {
+      returnsByCalMonth[mIdx].push(((lastClose - firstOpen) / firstOpen) * 100);
+    }
+  }
+
+  return returnsByCalMonth.map((vals, idx) => {
+    const samples = vals.length;
+    if (samples === 0) {
+      return { month: idx + 1, label: MONTH_SHORT[idx], avgReturnPct: null, winRatePct: null, samples: 0 };
+    }
+    const avgReturnPct = vals.reduce((s, v) => s + v, 0) / samples;
+    const wins = vals.filter((v) => v > 0).length;
+    return {
+      month: idx + 1,
+      label: MONTH_SHORT[idx],
+      avgReturnPct,
+      winRatePct: Math.round((wins / samples) * 100),
+      samples,
+    };
+  });
+}
+
+export type OvernightIntradaySplit = {
+  sampleDays: number;
+  avgAbsOvernightPct: number | null;
+  avgAbsIntradayPct: number | null;
+  cumOvernightPct: number | null;
+  cumIntradayPct: number | null;
+  overnightVolSharePct: number | null;
+};
+
+export function buildOvernightVsIntraday(rawBars: DailyBar[], lookbackDays = 252): OvernightIntradaySplit {
+  const bars = [...rawBars].sort((a, b) => a.t.localeCompare(b.t)).slice(-(lookbackDays + 1));
+  if (bars.length < 15) {
+    return {
+      sampleDays: 0,
+      avgAbsOvernightPct: null,
+      avgAbsIntradayPct: null,
+      cumOvernightPct: null,
+      cumIntradayPct: null,
+      overnightVolSharePct: null,
+    };
+  }
+
+  let absOnSum = 0;
+  let absInSum = 0;
+  let cumOn = 1;
+  let cumIn = 1;
+  let count = 0;
+
+  for (let i = 1; i < bars.length; i++) {
+    const prev = bars[i - 1].close;
+    const open = bars[i].open;
+    const close = bars[i].close;
+    if (!prev || prev <= 0 || !open || open <= 0 || !close || close <= 0) continue;
+    const onRet = (open - prev) / prev;
+    const inRet = (close - open) / open;
+    absOnSum += Math.abs(onRet) * 100;
+    absInSum += Math.abs(inRet) * 100;
+    cumOn *= 1 + onRet;
+    cumIn *= 1 + inRet;
+    count++;
+  }
+
+  if (count === 0) {
+    return {
+      sampleDays: 0,
+      avgAbsOvernightPct: null,
+      avgAbsIntradayPct: null,
+      cumOvernightPct: null,
+      cumIntradayPct: null,
+      overnightVolSharePct: null,
+    };
+  }
+
+  const avgAbsOvernightPct = absOnSum / count;
+  const avgAbsIntradayPct = absInSum / count;
+  const totalAbs = avgAbsOvernightPct + avgAbsIntradayPct;
+
+  return {
+    sampleDays: count,
+    avgAbsOvernightPct,
+    avgAbsIntradayPct,
+    cumOvernightPct: (cumOn - 1) * 100,
+    cumIntradayPct: (cumIn - 1) * 100,
+    overnightVolSharePct: totalAbs > 0 ? Math.round((avgAbsOvernightPct / totalAbs) * 100) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// SPY Benchmark Comparison (Beta, Correlation, Relative Strength)
+// ---------------------------------------------------------------------------
+
+export type BenchmarkComparison = {
+  benchmark: string;
+  points: { t: string; tickerPct: number; benchPct: number }[];
+  tickerReturnPct: number | null;
+  benchReturnPct: number | null;
+  alphaPct: number | null;
+  beta: number | null;
+  correlation: number | null;
+};
+
+function pearsonAndBeta(xs: number[], ys: number[]): { correlation: number | null; beta: number | null } {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 15) return { correlation: null, beta: null };
+  let sumX = 0;
+  let sumY = 0;
+  for (let i = 0; i < n; i++) {
+    sumX += xs[i];
+    sumY += ys[i];
+  }
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+  let cov = 0;
+  let varX = 0;
+  let varY = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - meanX;
+    const dy = ys[i] - meanY;
+    cov += dx * dy;
+    varX += dx * dx;
+    varY += dy * dy;
+  }
+  if (varX <= 0 || varY <= 0) return { correlation: null, beta: null };
+  return {
+    correlation: cov / Math.sqrt(varX * varY),
+    beta: cov / varY, // cov(ticker, bench) / var(bench)
+  };
+}
+
+export function buildBenchmarkComparison(
+  rawTickerBars: DailyBar[],
+  rawBenchBars: DailyBar[],
+  lookbackDays = 252,
+  benchmark = "SPY"
+): BenchmarkComparison {
+  const tickerBars = [...rawTickerBars].sort((a, b) => a.t.localeCompare(b.t));
+  const benchMap = new Map(rawBenchBars.map((b) => [b.t, b.close]));
+  const aligned: { t: string; ticker: number; bench: number }[] = [];
+
+  for (const b of tickerBars) {
+    const bc = benchMap.get(b.t);
+    if (bc != null && bc > 0 && b.close > 0) {
+      aligned.push({ t: b.t, ticker: b.close, bench: bc });
+    }
+  }
+
+  const slice = aligned.slice(-lookbackDays);
+  if (slice.length < 10) {
+    return {
+      benchmark,
+      points: [],
+      tickerReturnPct: null,
+      benchReturnPct: null,
+      alphaPct: null,
+      beta: null,
+      correlation: null,
+    };
+  }
+
+  const baseTicker = slice[0].ticker;
+  const baseBench = slice[0].bench;
+  const points = slice.map((p) => ({
+    t: p.t,
+    tickerPct: ((p.ticker - baseTicker) / baseTicker) * 100,
+    benchPct: ((p.bench - baseBench) / baseBench) * 100,
+  }));
+
+  const tRets: number[] = [];
+  const bRets: number[] = [];
+  for (let i = 1; i < slice.length; i++) {
+    tRets.push(Math.log(slice[i].ticker / slice[i - 1].ticker));
+    bRets.push(Math.log(slice[i].bench / slice[i - 1].bench));
+  }
+
+  const { correlation, beta } = pearsonAndBeta(tRets, bRets);
+  const last = points[points.length - 1];
+
+  return {
+    benchmark,
+    points,
+    tickerReturnPct: last.tickerPct,
+    benchReturnPct: last.benchPct,
+    alphaPct: last.tickerPct - last.benchPct,
+    beta,
+    correlation,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Technical Indicators for TradingView-style Chart
+// ---------------------------------------------------------------------------
+
+export type TechnicalBar = DailyBar & {
+  sma20: number | null;
+  sma50: number | null;
+  sma200: number | null;
+  bbUpper: number | null;
+  bbLower: number | null;
+  rsi14: number | null;
+};
+
+export function buildTechnicalSeries(rawBars: DailyBar[]): TechnicalBar[] {
+  const bars = [...rawBars].sort((a, b) => a.t.localeCompare(b.t));
+  const closes = bars.map((b) => b.close);
+
+  // Wilder's RSI(14)
+  const rsiValues: Array<number | null> = new Array(bars.length).fill(null);
+  if (bars.length > 14) {
+    let gainSum = 0;
+    let lossSum = 0;
+    for (let i = 1; i <= 14; i++) {
+      const diff = closes[i] - closes[i - 1];
+      if (diff >= 0) gainSum += diff;
+      else lossSum += -diff;
+    }
+    let avgGain = gainSum / 14;
+    let avgLoss = lossSum / 14;
+    rsiValues[14] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    for (let i = 15; i < bars.length; i++) {
+      const diff = closes[i] - closes[i - 1];
+      const gain = diff > 0 ? diff : 0;
+      const loss = diff < 0 ? -diff : 0;
+      avgGain = (avgGain * 13 + gain) / 14;
+      avgLoss = (avgLoss * 13 + loss) / 14;
+      rsiValues[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    }
+  }
+
+  return bars.map((bar, i) => {
+    const sma = (win: number) => {
+      if (i + 1 < win) return null;
+      let s = 0;
+      for (let j = i - win + 1; j <= i; j++) s += closes[j];
+      return s / win;
+    };
+    const sma20 = sma(20);
+    let bbUpper: number | null = null;
+    let bbLower: number | null = null;
+    if (sma20 != null) {
+      let sq = 0;
+      for (let j = i - 19; j <= i; j++) sq += (closes[j] - sma20) ** 2;
+      const std = Math.sqrt(sq / 20);
+      bbUpper = sma20 + 2 * std;
+      bbLower = sma20 - 2 * std;
+    }
+    return {
+      ...bar,
+      sma20,
+      sma50: sma(50),
+      sma200: sma(200),
+      bbUpper,
+      bbLower,
+      rsi14: rsiValues[i],
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Portfolio Correlation Matrix
+// ---------------------------------------------------------------------------
+
+export type CorrelationMatrix = {
+  tickers: string[];
+  /** matrix[i][j] = Pearson correlation (-1..+1) or null if insufficient overlap */
+  matrix: Array<Array<number | null>>;
+  avgPairwiseCorr: number | null;
+};
+
+export function buildCorrelationMatrix(
+  seriesByTicker: Record<string, DailyBar[]>,
+  lookbackDays = 126
+): CorrelationMatrix {
+  const tickers = Object.keys(seriesByTicker);
+  const returnsMap = new Map<string, Map<string, number>>();
+
+  for (const ticker of tickers) {
+    const bars = [...seriesByTicker[ticker]]
+      .sort((a, b) => a.t.localeCompare(b.t))
+      .slice(-(lookbackDays + 1));
+    const retByDate = new Map<string, number>();
+    for (let i = 1; i < bars.length; i++) {
+      if (bars[i - 1].close > 0 && bars[i].close > 0) {
+        retByDate.set(bars[i].t, Math.log(bars[i].close / bars[i - 1].close));
+      }
+    }
+    returnsMap.set(ticker, retByDate);
+  }
+
+  const matrix: Array<Array<number | null>> = tickers.map(() =>
+    new Array(tickers.length).fill(null)
+  );
+  let pairSum = 0;
+  let pairCount = 0;
+
+  for (let i = 0; i < tickers.length; i++) {
+    matrix[i][i] = 1;
+    for (let j = i + 1; j < tickers.length; j++) {
+      const a = returnsMap.get(tickers[i])!;
+      const b = returnsMap.get(tickers[j])!;
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (const [date, rA] of a.entries()) {
+        const rB = b.get(date);
+        if (rB != null) {
+          xs.push(rA);
+          ys.push(rB);
+        }
+      }
+      const { correlation } = pearsonAndBeta(xs, ys);
+      matrix[i][j] = correlation;
+      matrix[j][i] = correlation;
+      if (correlation != null) {
+        pairSum += correlation;
+        pairCount++;
+      }
+    }
+  }
+
+  return {
+    tickers,
+    matrix,
+    avgPairwiseCorr: pairCount > 0 ? pairSum / pairCount : null,
+  };
 }
